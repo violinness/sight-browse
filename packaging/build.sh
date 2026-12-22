@@ -29,7 +29,7 @@ echo "== 2/5 打包独立 Skill（交给 Agent 的那一份） =="
 cp "$ROOT/skill/dist/sight-browse.zip" "$DIST/sight-browse-$VERSION-skill.zip"
 
 if [[ "$(uname)" == "Darwin" ]]; then
-  echo "== 3/5 构建 macOS 通用二进制、.app、.dmg、.pkg =="
+  echo "== 3/5 构建 macOS 通用二进制、.app、.pkg =="
   lipo -create -output "$TMP/sight-browse-universal" "$TMP/sight-browse-mac-arm64" "$TMP/sight-browse-mac-intel"
   APP="$TMP/Sight Browse.app"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web"
@@ -40,28 +40,6 @@ if [[ "$(uname)" == "Darwin" ]]; then
   cp "$PKG/AppIcon.icns" "$APP/Contents/Resources/"
   cp "$ROOT/web/"* "$APP/Contents/Resources/web/"
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
-
-  STAGE="$TMP/dmgstage"
-  mkdir -p "$STAGE"
-  cp -R "$APP" "$STAGE/"
-  ln -s /Applications "$STAGE/Applications"
-  cat > "$STAGE/安装说明.txt" <<EOF
-Sight Browse $VERSION · 安装说明
-
-1. 把「Sight Browse.app」拖到「应用程序」（Applications）。
-2. 双击打开，即出现完整 Chromium 浏览器窗口，可像普通浏览器一样手动使用。
-   首次启动会自动下载浏览器运行时（约 300MB，需联网）。
-3. 下载同版本的 sight-browse-$VERSION-skill.zip，解压后交给你的 Agent；
-   软件已自动注册 MCP，重启 Agent 后即可直接调用同一个可见窗口。
-
-未签名的 ad-hoc 应用：若 macOS 提示「无法验证开发者」，
-请右键点击应用 → 打开，或在「系统设置 → 隐私与安全性」中允许。
-
-信任与合规：诚实 UA、逐站授权、robots.txt、动作限速、风控即停。
-访问新站点前请确认有权操作，然后运行: sight-browse allow <域名>
-EOF
-  hdiutil create -volname "Sight Browse" -srcfolder "$STAGE" -ov -format UDZO \
-    "$DIST/sight-browse-$VERSION-mac.dmg"
 
   PAYLOAD="$TMP/pkgroot"
   mkdir -p "$PAYLOAD/Applications"
@@ -78,7 +56,7 @@ EOF
   pkgbuild --root "$PAYLOAD" --identifier com.sight-browse.pkg --version "$VERSION" \
     --scripts "$SCRIPTS" "$DIST/sight-browse-$VERSION-mac.pkg"
 else
-  echo "== 3/5 非 macOS，跳过 .app / .dmg / .pkg =="
+  echo "== 3/5 非 macOS，跳过 .app / .pkg =="
 fi
 
 echo "== 4/5 构建 Windows 原生安装器 =="
@@ -90,7 +68,7 @@ fi
 
 echo "== 5/5 生成校验清单并列出产物 =="
 (cd "$DIST" && shasum -a 256 \
-  "sight-browse-$VERSION-mac.dmg" "sight-browse-$VERSION-mac.pkg" \
+  "sight-browse-$VERSION-mac.pkg" \
   "sight-browse-$VERSION-setup.exe" "sight-browse-$VERSION-skill.zip" \
   "sight-browse-$VERSION-linux" > SHA256SUMS.txt)
 ls -lh "$DIST"

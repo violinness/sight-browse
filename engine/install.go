@@ -156,7 +156,7 @@ func installSkill(target string) error {
 }
 
 // cmdInstall 幂等完成软件安装后的全部初始化：CLI、浏览器运行时、MCP、Skill。
-// 安装器（.pkg / .dmg / .exe）与用户首次打开应用时都会调用它。
+// 安装器（.pkg / .exe）与用户首次打开应用时都会调用它。
 func cmdInstall() {
 	printUsageNotice()
 	fmt.Println("== sight-browse 安装配置 ==")

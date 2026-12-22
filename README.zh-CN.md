@@ -48,12 +48,12 @@
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.2.2-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）、`dist/sight-browse-1.2.2-mac.dmg`（macOS 拖拽安装）或 `dist/sight-browse-1.2.2-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
+| **安装包**（选一个） | `dist/sight-browse-1.2.2-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.2.2-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
 | **一份 Skill** | `dist/sight-browse-1.2.2-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
 
-1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`，或打开 `.dmg` 拖 `.app` 到「应用程序」；Windows 运行 `.exe`）。首次启动自动下载 Chromium（约 300MB，官方源失败自动切镜像）。
+1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。首次启动自动下载 Chromium（约 300MB，官方源失败自动切镜像）。
 2. 把 `sight-browse-1.2.2-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
 3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整 Chromium 窗口：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
