@@ -151,10 +151,40 @@ func acquireInstance(port int) (*instanceInfo, bool) {
 		StartedAt: time.Now().Format(time.RFC3339),
 		Version:   appVersion,
 	}
-	if err := writeInstance(info); err != nil {
-		fmt.Fprintln(os.Stderr, "写入实例锁失败:", err)
+	// 原子占锁：同一时刻双击/安装器与 Agent 同时拉起时，只有一个进程能创建成功，
+	// 避免两个实例都通过检查后各自启动一个浏览器内核。
+	if err := createInstanceExclusive(info); err != nil {
+		if cur := findRunningInstance(); cur != nil {
+			return cur, false
+		}
+		return &instanceInfo{Port: port}, false
 	}
 	return nil, true
+}
+
+// createInstanceExclusive 用 O_CREATE|O_EXCL 原子创建实例锁并写入内容。
+func createInstanceExclusive(info instanceInfo) error {
+	if err := os.MkdirAll(configDir(), 0700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(instanceFile(), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if _, werr := f.Write(b); werr != nil {
+		_ = f.Close()
+		_ = os.Remove(instanceFile())
+		return werr
+	}
+	if cerr := f.Close(); cerr != nil {
+		_ = os.Remove(instanceFile())
+		return cerr
+	}
+	return nil
 }
 
 // cmdInstance 查看当前常驻实例，供用户/Agent 确认"该控制哪一个"。

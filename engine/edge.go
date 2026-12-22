@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 )
 
@@ -91,22 +90,7 @@ func browserForcedChromium() bool {
 
 // edgeMajorVersion 读取本机 Edge 的主版本号（用于拼真实 UA）。
 func edgeMajorVersion() string {
-	exe := edgeExecutable()
-	if exe == "" {
-		return ""
-	}
-	out, err := exec.Command(exe, "--version").Output()
-	if err != nil {
-		return ""
-	}
-	for _, f := range strings.Fields(string(out)) {
-		if i := strings.IndexByte(f, '.'); i > 0 {
-			if _, err := strconv.Atoi(f[:i]); err == nil {
-				return f[:i]
-			}
-		}
-	}
-	return ""
+	return probeBrowserMajor(edgeExecutable())
 }
 
 // edgeReducedUA 按 Edge 的真实有头 UA 规则拼出 UA（Chrome/<major> + Edg/<major>）。

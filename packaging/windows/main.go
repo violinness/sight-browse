@@ -18,7 +18,7 @@ import (
 //go:embed assets/sight-browse.exe
 var payload []byte
 
-const version = "1.4.5"
+const version = "1.4.6"
 
 var user32 = syscall.NewLazyDLL("user32.dll")
 var procMessageBox = user32.NewProc("MessageBoxW")
@@ -41,10 +41,16 @@ func messageBox(text, caption string, flags uint32) int32 {
 	return int32(r)
 }
 
-func openWithShell(file string) {
+func openWithShell(file, params string) {
 	f, _ := syscall.UTF16PtrFromString(file)
 	op, _ := syscall.UTF16PtrFromString("open")
-	procShellExecute.Call(0, uintptr(unsafe.Pointer(op)), uintptr(unsafe.Pointer(f)), 0, 0, 1)
+	var par uintptr
+	if params != "" {
+		if p, err := syscall.UTF16PtrFromString(params); err == nil {
+			par = uintptr(unsafe.Pointer(p))
+		}
+	}
+	procShellExecute.Call(0, uintptr(unsafe.Pointer(op)), uintptr(unsafe.Pointer(f)), par, 0, 1)
 }
 
 func fail(title string, err error) {
@@ -165,6 +171,6 @@ exit $p.ExitCode
 			exe, version),
 		title, mbYesNo|mbIconInfo)
 	if done == idYes {
-		openWithShell(exe)
+		openWithShell(exe, "desktop")
 	}
 }

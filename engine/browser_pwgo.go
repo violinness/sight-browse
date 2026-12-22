@@ -3,10 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -262,6 +260,13 @@ func prepareInitialBrowserPage(ctx playwright.BrowserContext, startURL string) (
 			return nil, err
 		}
 	}
+	// 只保留一个页面：如果 profile 恢复了上次会话的多个标签（旧版本起始页/示例页等），
+	// 启动时关闭多余标签，保证用户看到的是一个干净的默认页。
+	for _, extra := range pages[1:] {
+		if extra != nil {
+			_ = extra.Close()
+		}
+	}
 	_, _ = page.Goto(startURL, playwright.PageGotoOptions{
 		WaitUntil: playwright.WaitUntilStateDomcontentloaded,
 		Timeout:   playwright.Float(10000),
@@ -272,22 +277,7 @@ func prepareInitialBrowserPage(ctx playwright.BrowserContext, startURL string) (
 // chromiumReducedUA 按 Chromium 的 UA 缩减规则拼出有头模式真实 UA（版本号来自浏览器本体）。
 // 用于持久化上下文：Playwright 的 LaunchPersistentContext 必须在启动前给出 UserAgent。
 func chromiumReducedUA(exe string) string {
-	if exe == "" {
-		return ""
-	}
-	out, err := exec.Command(exe, "--version").Output()
-	if err != nil {
-		return ""
-	}
-	major := ""
-	for _, f := range strings.Fields(string(out)) {
-		if i := strings.IndexByte(f, '.'); i > 0 {
-			if _, err := strconv.Atoi(f[:i]); err == nil {
-				major = f[:i]
-				break
-			}
-		}
-	}
+	major := probeBrowserMajor(exe)
 	if major == "" {
 		return ""
 	}

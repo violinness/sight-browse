@@ -160,6 +160,7 @@ func cmdServe() {
 
 // cmdDesktop 供桌面应用双击启动：像普通浏览器一样打开可见窗口，同时常驻服务供 Agent 调用。
 func cmdDesktop() {
+	hideOwnConsoleIfExclusive()
 	startServe(true)
 }
 
@@ -262,21 +263,20 @@ func watchBrowserClosed(srv *http.Server) {
 // activateExistingWindow 在已有实例时激活它的窗口（不新开窗口、不抢端口）。
 // url 为空时只激活，不导航任何页面。
 func activateExistingWindow(url string) {
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS == "darwin" {
+		// macOS：激活已运行的浏览器窗口即可。
+		if activeBrowserEngine() == "msedge" {
+			_ = exec.Command("open", "-b", "com.microsoft.edgemac").Run()
+		} else if err := exec.Command("open", "-b", brandedBundleID).Run(); err != nil {
+			_ = exec.Command("open", "-a", "Sight Browse").Run()
+		}
 		if url != "" {
 			_ = exec.Command("open", url).Run()
 		}
 		return
 	}
-	// macOS：激活已运行的浏览器窗口即可。
-	if activeBrowserEngine() == "msedge" {
-		_ = exec.Command("open", "-b", "com.microsoft.edgemac").Run()
-	} else if err := exec.Command("open", "-b", brandedBundleID).Run(); err != nil {
-		_ = exec.Command("open", "-a", "Sight Browse").Run()
-	}
-	if url != "" {
-		_ = exec.Command("open", url).Run()
-	}
+	// Windows 等平台：把已有浏览器窗口提到前台（不新开窗口/内核）。
+	activateExistingBrowserWindow()
 }
 
 func envOr(k, def string) string {
@@ -584,11 +584,11 @@ func cmdTrust() {
 	fmt.Println(string(b))
 }
 
-// handleStatic 服务前端面板与测试页面。
+// handleStatic 只服务内置审批页所需的白名单静态资源，
+// 不再提供起始页/演示页/面板，也避免从当前目录向上读取任意文件。
 func handleStatic(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
-	clean := filepath.Clean(strings.TrimPrefix(path, "/"))
-	if strings.HasPrefix(clean, "..") {
+	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+	if clean != "approval.html" && clean != "style.css" && clean != "logo.png" {
 		http.NotFound(w, r)
 		return
 	}
@@ -599,9 +599,6 @@ func handleStatic(w http.ResponseWriter, r *http.Request) {
 		filepath.Join(dir, "..", "Resources", "web", clean),
 		filepath.Join(dir, "..", "web", clean),
 		filepath.Join("web", clean),
-		filepath.Join("..", "web", clean),
-		filepath.Join("..", clean),
-		filepath.Join(clean),
 	}
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
