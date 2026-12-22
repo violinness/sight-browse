@@ -85,10 +85,11 @@ BF_PROFILE=work ./sight-browse mcp    # 或 serve
 
 **用法 A：给 Agent 用（MCP，推荐）** — 见第三节配置。
 
-**用法 B：自己测试 / 看面板**
+**用法 B：自己测试 / 调 REST API**
 ```bash
 ./sight-browse serve
-# 打开 http://localhost:18764/
+# REST 地址: http://localhost:18764/api/health
+# 注意：不再提供自定义面板/起始页，浏览器打开后是内核自己的空白页。
 ```
 
 ---
@@ -102,7 +103,7 @@ sight-browse status            查看驱动/浏览器版本、就绪状态与缓
 sight-browse setup             一键配置 Claude/Cursor/Windsurf 的 MCP（免改 JSON）
 sight-browse login <url> [p]   有头登录站点并保存登录态到 profile p
 sight-browse goal "<目标>"      一句话目标，引擎自动翻译步骤并执行（最省 token）
-sight-browse serve             启动面板 + REST API（调试/集成用）
+sight-browse serve             启动 REST API（调试/集成用）
 sight-browse mcp               启动 MCP server（给 Agent 调用）
 sight-browse version           显示程序版本与驱动版本
 ```
@@ -112,7 +113,7 @@ sight-browse version           显示程序版本与驱动版本
 环境变量：
 - `BF_PORT`：常驻服务端口，默认 18764（避开 8080）
 - `BF_PROFILE`：使用哪个登录态 profile（与 login 时的名字一致，agent 自动带登录态）
-- `BF_MODE=model`：用内置模拟页面（不启动真浏览器，仅本地演示用）
+- `BF_MODE=model`：用内置模拟页面（不启动真浏览器，仅供引擎自测）
 - `BF_BROWSER`：chromium/firefox/webkit
 - `PLAYWRIGHT_DOWNLOAD_HOST`：自定义浏览器下载镜像
 
@@ -226,11 +227,8 @@ curl -X POST http://localhost:18764/api/task \
 curl 'http://localhost:18764/api/snapshot?session_id=xxx'
 
 # 效果对比数据
-curl -X POST http://localhost:18764/api/compare \
-  -H 'Content-Type: application/json' -d '{...}'
 
 # 预设任务列表
-curl http://localhost:18764/api/presets
 ```
 
 ---
@@ -260,7 +258,7 @@ curl http://localhost:18764/api/presets
 会。浏览器始终以有头模式运行，窗口全程可见，任务完成后保持打开（CLI 命令需关闭窗口或按 Ctrl+C 才退出）。不提供无头模式。
 
 **Q: 支持哪些网站？**
-所有网站。真正用真实 Chromium 渲染任意 URL。`shop.example.com` 是内置的测试演示站，会映射到本地测试页。
+所有网站。真正用真实 Chromium 渲染任意 URL，不内置任何本地演示页。
 
 **Q: 和 Playwright MCP 有什么区别？**
 Playwright MCP 每步交互；本引擎一次提交批量执行 + DOM 精简，Token 更低。底层同样是真 Chromium。

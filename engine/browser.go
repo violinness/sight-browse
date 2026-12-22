@@ -133,7 +133,7 @@ func homePage() *Page {
 		{ID: "h-login-link", Tag: "a", Role: "link", Name: "登录", Text: "登录", Href: "/login", Visible: true, Enabled: true},
 	}
 	nodes = append(nodes, noiseBlock("home", 200)...)
-	return &Page{URL: "https://shop.example.com/", Title: "ShopExample 首页", Nodes: nodes}
+	return &Page{URL: "http://localhost/", Title: "ShopExample 首页", Nodes: nodes}
 }
 
 func searchPage(q string) *Page {
@@ -156,7 +156,7 @@ func searchPage(q string) *Page {
 	}
 	nodes = append(nodes, &Node{ID: "s-next", Tag: "button", Role: "button", Name: "下一页", Text: "下一页", Visible: true, Enabled: true})
 	nodes = append(nodes, noiseBlock("search", 180)...)
-	return &Page{URL: "https://shop.example.com/search?q=" + q, Title: "搜索结果 - ShopExample", Nodes: nodes}
+	return &Page{URL: "http://localhost/search?q=" + q, Title: "搜索结果 - ShopExample", Nodes: nodes}
 }
 
 func productPage(id string) *Page {
@@ -168,7 +168,7 @@ func productPage(id string) *Page {
 		{ID: "d-buy", Tag: "button", Role: "button", Name: "立即购买", Text: "立即购买", Visible: true, Enabled: true},
 	}
 	nodes = append(nodes, noiseBlock("product", 160)...)
-	return &Page{URL: "https://shop.example.com/product?id=" + id, Title: "商品详情 - ShopExample", Nodes: nodes}
+	return &Page{URL: "http://localhost/product?id=" + id, Title: "商品详情 - ShopExample", Nodes: nodes}
 }
 
 func loginPage() *Page {
@@ -178,7 +178,7 @@ func loginPage() *Page {
 		{ID: "l-submit", Tag: "button", Role: "button", Name: "登录按钮", Text: "登录", Visible: true, Enabled: true},
 	}
 	nodes = append(nodes, noiseBlock("login", 120)...)
-	return &Page{URL: "https://shop.example.com/login", Title: "登录 - ShopExample", Nodes: nodes}
+	return &Page{URL: "http://localhost/login", Title: "登录 - ShopExample", Nodes: nodes}
 }
 
 // ---------- 语义定位 ----------

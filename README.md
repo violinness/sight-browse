@@ -177,12 +177,14 @@ sight-browse approve [once|always] Approve a pending sensitive action
 sight-browse reject             Reject a pending sensitive action
 sight-browse trust              Show trust and compliance policy
 sight-browse goal "<goal>"      Compile and run a one-sentence goal
-sight-browse serve              Dashboard + REST API (default 18764)
+sight-browse serve              REST API only (default 18764)
 sight-browse port [n]           Show / set the resident port (default 18764)
 sight-browse instance           Show the single running instance and its URL
 sight-browse mcp                MCP server (stdio)
 sight-browse version            Print version
 ```
+
+**No custom start page, dashboard or demo site is bundled** — the browser opens the Chromium built-in blank page. Only the approval page remains for sensitive actions.
 
 **The browser is always headed** — you see the real window open, click and type, and it stays open after a task finishes. No headless mode. Only one resident instance is allowed: launching `desktop`/`serve` twice reuses the existing window instead of opening another or grabbing a port. The page viewport follows the real window size, and on macOS the Dock icon is the project icon (not Chrome's). The port is configurable via `sight-browse port <n>` or `~/.sight-browse/config.json` (default 18764, deliberately avoiding 8080); `BF_PORT` overrides temporarily. Common env vars: `BF_PORT`, `BF_PROFILE`, `BF_BROWSER`.
 
@@ -204,8 +206,7 @@ sight-browse/
 ├── packaging/                  Native installers, icons and CI resources
 ├── skill/sight-browse/         Universal Agent Skill (SKILL.md + bridge script)
 ├── dist/                       Installers, Skill bundle, four-platform binaries
-├── web/                        Dashboard and start page (serve mode)
-├── testpages/                  Local demo site
+├── web/                        Approval page assets only (serve mode)
 ├── LICENSE / CONTRIBUTING.md   License and rules
 ├── SUPPORT.md / SUPPORT.zh-CN.md  Help and FAQ
 └── DISTRIBUTION.md             Full user guide (中文)

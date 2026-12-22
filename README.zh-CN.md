@@ -177,12 +177,14 @@ sight-browse approve [once|always]  批准待确认的敏感操作
 sight-browse reject            拒绝待确认的敏感操作
 sight-browse trust             查看信任与合规策略
 sight-browse goal "<目标>"      一句话目标，自动翻译执行
-sight-browse serve             面板 + REST API（默认 18764）
+sight-browse serve             REST API（默认 18764）
 sight-browse port [端口]        查看/设置常驻端口（默认 18764）
 sight-browse instance          查看当前唯一实例与控制地址
 sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
+
+**不内置自定义起始页、面板与演示站** —— 浏览器打开就是内核自己的空白页，仅保留敏感操作所需的审批页。
 
 **浏览器始终以有头模式运行** —— 你会看到真实窗口打开页面、点击、输入，任务完成后窗口保持打开，不会自动关闭。不提供无头模式。
 
@@ -205,8 +207,7 @@ sight-browse/
 ├── packaging/                  三端原生安装包打包脚本与图标
 ├── skill/sight-browse/         通用 Agent Skill（SKILL.md + 桥接脚本）
 ├── dist/                       安装包 + 独立 Skill 包 + 四平台二进制
-├── web/                        可视化面板（serve 模式）
-├── testpages/                  本地演示站（供开箱试用）
+├── web/                        仅审批页资源（serve 模式）
 ├── LICENSE / CONTRIBUTING.md  许可与使用规则
 └── DISTRIBUTION.md             面向使用者的完整文档
 ```

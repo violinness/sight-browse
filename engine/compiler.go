@@ -235,7 +235,7 @@ func resolveStartURL(req GoalRequest, params map[string]string) string {
 	if u := strings.TrimSpace(params["url"]); u != "" {
 		return u
 	}
-	return "https://shop.example.com/"
+	return "http://localhost/"
 }
 
 // Compile 把目标编译成 Task。规则模板 + playbook 记忆，全程本地零 API 依赖。
@@ -297,7 +297,7 @@ func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[stri
 		startURL = params["url"]
 	}
 	if startURL == "" {
-		startURL = "https://shop.example.com/"
+		startURL = "http://localhost/"
 	}
 
 	kw := params["keyword"]

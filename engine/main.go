@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 var engine *Engine
@@ -160,7 +159,7 @@ func startServe(openDesktop bool) {
 		fmt.Printf("控制地址: %s/\n", url)
 		fmt.Println("可用 sight-browse instance 查看当前实例。")
 		if openDesktop && info.PID > 0 {
-			activateExistingWindow(url + "/start.html")
+			activateExistingWindow("")
 		}
 		return
 	}
@@ -172,10 +171,8 @@ func startServe(openDesktop bool) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", handleHealth)
-	mux.HandleFunc("/api/presets", handlePresets)
 	mux.HandleFunc("/api/task", handleTask)
 	mux.HandleFunc("/api/goal", handleGoal)
-	mux.HandleFunc("/api/compare", handleCompare)
 	mux.HandleFunc("/api/snapshot", handleSnapshot)
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
@@ -194,23 +191,15 @@ func startServe(openDesktop bool) {
 				fmt.Fprintln(os.Stderr, "浏览器运行时安装失败，请运行 sight-browse init 重试:", err)
 			}
 		}
+		// 只拉起浏览器内核的空白窗口，不导航任何本地页面。
+		// 起始页 / 演示站 / 对比面板已移除；用户看到的就是 Chromium 自己的新标签页。
 		go func() {
-			url := fmt.Sprintf("http://127.0.0.1:%s/start.html", port)
-			for i := 0; i < 40; i++ {
-				if resp, err := http.Get(url); err == nil {
-					_ = resp.Body.Close()
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
+			d, ok := engine.driver.(*PwGoDriver)
+			if !ok {
+				return
 			}
-			res := engine.Execute(Task{
-				Name:      "open desktop",
-				SessionID: envOr("BF_SESSION", "default"),
-				Steps:     []Step{{Action: "navigate", URL: url}},
-				Options:   DefaultOptions(),
-			})
-			if !res.Success {
-				fmt.Fprintln(os.Stderr, "打开浏览器窗口失败:", res.Error)
+			if err := d.EnsureStarted(); err != nil {
+				fmt.Fprintln(os.Stderr, "打开浏览器窗口失败:", err)
 			}
 		}()
 	}
@@ -221,14 +210,19 @@ func startServe(openDesktop bool) {
 }
 
 // activateExistingWindow 在已有实例时激活它的窗口（不新开窗口、不抢端口）。
+// url 为空时只激活，不导航任何页面。
 func activateExistingWindow(url string) {
 	if runtime.GOOS != "darwin" {
-		_ = exec.Command("open", url).Run()
+		if url != "" {
+			_ = exec.Command("open", url).Run()
+		}
 		return
 	}
-	// macOS：优先激活已运行的 Sight Browse 应用，再让浏览器打开起始页。
+	// macOS：激活已运行的 Sight Browse / Chromium 窗口即可。
 	_ = exec.Command("open", "-a", "Sight Browse").Run()
-	_ = exec.Command("open", url).Run()
+	if url != "" {
+		_ = exec.Command("open", url).Run()
+	}
 }
 
 func envOr(k, def string) string {
@@ -528,9 +522,6 @@ func cmdTrust() {
 // handleStatic 服务前端面板与测试页面。
 func handleStatic(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if path == "/" {
-		path = "/index.html"
-	}
 	clean := filepath.Clean(strings.TrimPrefix(path, "/"))
 	if strings.HasPrefix(clean, "..") {
 		http.NotFound(w, r)

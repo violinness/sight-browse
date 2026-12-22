@@ -13,7 +13,7 @@ func TestCredentialsNeverPersistOrLeak(t *testing.T) {
 	dir := t.TempDir()
 	c := &Compiler{book: map[string]CompiledGoal{}, bookPath: filepath.Join(dir, "playbooks.json")}
 	goal := "登录 用户名 alice 密码 SuperSecret123!"
-	cg := c.Compile(GoalRequest{Goal: goal, URL: "https://shop.example.com/",
+	cg := c.Compile(GoalRequest{Goal: goal, URL: "http://localhost/",
 		Credentials: map[string]string{"user": "alice", "pass": "SuperSecret123!"}})
 	if cg.Intent != "login" {
 		t.Fatalf("want login, got %s", cg.Intent)
@@ -36,7 +36,7 @@ func TestCredentialsNeverPersistOrLeak(t *testing.T) {
 	}
 
 	// 非登录目标也做脱敏清洗
-	cg2 := c.Compile(GoalRequest{Goal: "搜索 MacBook 并列出价格", URL: "https://shop.example.com/"})
+	cg2 := c.Compile(GoalRequest{Goal: "搜索 MacBook 并列出价格", URL: "http://localhost/"})
 	if len(c.book) != 1 {
 		t.Fatalf("普通目标应缓存，got %d", len(c.book))
 	}
@@ -76,7 +76,7 @@ func TestSessionConcurrencyAndIsolation(t *testing.T) {
 	wg.Wait()
 
 	r1 := e.Execute(Task{SessionID: "A", Options: DefaultOptions(),
-		Steps: []Step{{Action: "navigate", URL: "https://shop.example.com/"}}})
+		Steps: []Step{{Action: "navigate", URL: "http://localhost/"}}})
 	if !r1.Success {
 		t.Fatalf("会话 A 导航失败: %s", r1.Error)
 	}
@@ -86,7 +86,7 @@ func TestSessionConcurrencyAndIsolation(t *testing.T) {
 		t.Fatalf("空会话 B 不应操作 A 的页面: success=%v trust=%+v", r2.Success, r2.Trust)
 	}
 	r3 := e.Execute(Task{SessionID: "B", Options: DefaultOptions(),
-		Steps: []Step{{Action: "navigate", URL: "https://shop.example.com/"}}})
+		Steps: []Step{{Action: "navigate", URL: "http://localhost/"}}})
 	if !r3.Success {
 		t.Fatalf("会话 B 导航失败: %s", r3.Error)
 	}

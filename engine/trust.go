@@ -169,11 +169,6 @@ func isLocalDomain(domain string) bool {
 		domain == "0.0.0.0" || strings.HasSuffix(domain, ".localhost")
 }
 
-// 演示映射域名，仅用于本地测试站。
-func isDemoDomain(domain string) bool {
-	return domain == "shop.example.com"
-}
-
 // SetGrant 授权或拒绝或撤销一个域名。
 func (t *TrustStore) SetGrant(domain, action string) (string, error) {
 	domain = normalizeDomain(domain)
@@ -237,7 +232,7 @@ func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 		return AccessDecision{Allowed: false, Reason: "仅支持 http/https 协议"}
 	}
 	domain := normalizeDomain(u.Host)
-	if isLocalDomain(domain) || isDemoDomain(domain) {
+	if isLocalDomain(domain) {
 		return AccessDecision{Allowed: true, Domain: domain, Via: "local"}
 	}
 

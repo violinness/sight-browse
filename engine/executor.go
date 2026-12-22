@@ -550,7 +550,7 @@ func Presets() []Preset {
 		{
 			ID: "search", Name: "搜索商品",
 			Task: Task{Name: "搜索商品", Options: DefaultOptions(), Steps: []Step{
-				{Action: "navigate", URL: "https://shop.example.com/"},
+				{Action: "navigate", URL: "http://localhost/"},
 				{Action: "input", Target: "搜索框", Value: "MacBook"},
 				{Action: "click", Target: "搜索按钮"},
 				{Action: "wait", Target: "搜索结果"},
@@ -559,7 +559,7 @@ func Presets() []Preset {
 		{
 			ID: "product", Name: "搜索并打开商品详情",
 			Task: Task{Name: "打开商品详情", Options: DefaultOptions(), Steps: []Step{
-				{Action: "navigate", URL: "https://shop.example.com/"},
+				{Action: "navigate", URL: "http://localhost/"},
 				{Action: "input", Target: "搜索框", Value: "MacBook"},
 				{Action: "click", Target: "搜索按钮"},
 				{Action: "wait", Target: "搜索结果"},
@@ -569,7 +569,7 @@ func Presets() []Preset {
 		{
 			ID: "login", Name: "登录（测试失败恢复）",
 			Task: Task{Name: "登录", Options: DefaultOptions(), Steps: []Step{
-				{Action: "navigate", URL: "https://shop.example.com/login"},
+				{Action: "navigate", URL: "http://localhost/login"},
 				{Action: "input", Target: "用户名", Value: "demo"},
 				{Action: "input", Target: "密码", Value: "secret"},
 				{Action: "click", Target: "登录按钮"},

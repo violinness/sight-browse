@@ -15,7 +15,7 @@ sight.py goal '搜索 MacBook 并打开详情'
 sight.py goal '登录，用户名 demo 密码 secret'
 
 # 指定站点
-sight.py goal '搜索 iPhone 并列出价格' https://shop.example.com/
+sight.py goal '搜索 iPhone 并列出价格' https://example.com/
 
 # 带 session 保持状态
 sight.py goal '搜索 MacBook 并列出价格' mysession
@@ -32,7 +32,7 @@ sight.py goal '搜索 MacBook 并列出价格' mysession
 sight.py run '{
   "task": "搜索商品并比价",
   "steps": [
-    {"action": "navigate", "url": "https://shop.example.com/"},
+    {"action": "navigate", "url": "https://example.com/"},
     {"action": "input", "target": "搜索框", "value": "MacBook"},
     {"action": "click", "target": "搜索按钮"},
     {"action": "wait", "target": "搜索结果"}
@@ -49,7 +49,7 @@ sight.py run '{
   "task": "查看商品详情",
   "session_id": "shop",
   "steps": [
-    {"action": "navigate", "url": "https://shop.example.com/"},
+    {"action": "navigate", "url": "https://example.com/"},
     {"action": "input", "target": "搜索框", "value": "MacBook"},
     {"action": "click", "target": "搜索按钮"},
     {"action": "click", "target": "MacBook Air 13寸"}

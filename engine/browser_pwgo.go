@@ -152,19 +152,6 @@ func (d *PwGoDriver) KeepWindowOpen() {
 	}
 }
 
-// 把演示域名映射到本地测试站；其他 URL 原样访问。
-func mapURLForPW(url string) string {
-	if !strings.Contains(url, "shop.example.com") {
-		return url
-	}
-	const base = "http://127.0.0.1:8080/testpages/shop.html"
-	// 简化：演示站直接用本地页面，保留查询串
-	if i := strings.Index(url, "?"); i >= 0 {
-		return base + url[i:]
-	}
-	return base
-}
-
 func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 	if err := d.EnsureStarted(); err != nil {
 		return nil, err
@@ -173,10 +160,6 @@ func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	target := url
-	// 演示域名映射仅用于本地 demo；生产直接用真实 URL
-	if strings.Contains(target, "shop.example.com") {
-		target = mapURLForPW(target)
-	}
 	waitUntil := playwright.WaitUntilState("domcontentloaded")
 	resp, err := d.page.Goto(target, playwright.PageGotoOptions{
 		WaitUntil: &waitUntil,
