@@ -419,16 +419,10 @@ func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var loc playwright.Locator
-	if node.Placeholder != "" {
-		loc = d.page.GetByPlaceholder(node.Placeholder)
-	} else if node.Name != "" {
-		role := playwright.AriaRole(roleString(node.Role))
-		loc = d.page.GetByRole(role, playwright.PageGetByRoleOptions{Name: node.Name})
-	} else {
+	if node.Placeholder == "" && node.Name == "" {
 		return fmt.Errorf("无法定位输入框 %q", node.Name)
 	}
-	loc, err := uniqueLocator(loc, fmt.Sprintf("输入框 %q", node.Name))
+	loc, err := d.locateWithHeal(d.page, node)
 	if err != nil {
 		return err
 	}
@@ -437,6 +431,79 @@ func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	}
 	node.Text = value
 	return nil
+}
+
+// locatorCandidates 返回某节点按优先级排列的多种定位策略：
+// 原语义定位 → role+name → textbox → placeholder → 文本 → href，供自愈重试使用。
+func (d *PwGoDriver) locatorCandidates(p playwright.Page, node *Node) []func() (playwright.Locator, error) {
+	var cands []func() (playwright.Locator, error)
+	name := node.Name
+	if node.Placeholder != "" {
+		cands = append(cands, func() (playwright.Locator, error) {
+			return uniqueLocator(p.GetByPlaceholder(node.Placeholder), "placeholder "+node.Placeholder)
+		})
+	}
+	// 首选策略与原实现保持一致。
+	cands = append(cands, func() (playwright.Locator, error) { return d.locatorFor(p, node) })
+	if name != "" {
+		if node.Role != "" && node.Role != "textbox" {
+			cands = append(cands, func() (playwright.Locator, error) {
+				return uniqueLocator(p.GetByRole(playwright.AriaRole(node.Role), playwright.PageGetByRoleOptions{Name: name}),
+					fmt.Sprintf("[%s] %s", node.Role, name))
+			})
+		}
+		cands = append(cands,
+			func() (playwright.Locator, error) {
+				return uniqueLocator(p.GetByRole(playwright.AriaRole("textbox"), playwright.PageGetByRoleOptions{Name: name}), "textbox "+name)
+			},
+			func() (playwright.Locator, error) {
+				return uniqueLocator(p.GetByPlaceholder(name), "placeholder "+name)
+			},
+			func() (playwright.Locator, error) {
+				return uniqueLocator(p.GetByText(name, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}), "text "+name)
+			},
+		)
+	}
+	if node.Href != "" {
+		cands = append(cands, func() (playwright.Locator, error) {
+			return uniqueLocator(p.Locator(fmt.Sprintf("a[href=%q]", node.Href)), "href "+node.Href)
+		})
+	}
+	return cands
+}
+
+// locateWithHeal 定位失败时自动轮换多种策略并短暂重试，应对 SPA 重渲染/懒加载/快照轻微过期；
+// 仍失败时给出可操作的提示（歧义优先报歧义；否则建议截图确认）。
+func (d *PwGoDriver) locateWithHeal(p playwright.Page, node *Node) (playwright.Locator, error) {
+	cands := d.locatorCandidates(p, node)
+	if len(cands) == 0 {
+		return nil, fmt.Errorf("无法定位元素 %q", node.Name)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var firstErr, ambErr error
+	for {
+		for _, makeLoc := range cands {
+			loc, err := makeLoc()
+			if err == nil {
+				return loc, nil
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			if strings.Contains(err.Error(), "定位歧义") {
+				ambErr = err
+			}
+		}
+		if ambErr != nil {
+			// 歧义是确定性的，重试不会变唯一，立即报错让调用方换更具体的语义或 selector。
+			return nil, ambErr
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		p.WaitForTimeout(150)
+	}
+	return nil, fmt.Errorf("%w；已自动重试多种定位策略（语义/角色/文本/placeholder/href）。可调用 browse_screenshot 查看当前页面后重试", firstErr)
 }
 
 func roleString(role string) string {
@@ -450,7 +517,7 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	loc, err := d.locatorFor(d.page, node)
+	loc, err := d.locateWithHeal(d.page, node)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +545,7 @@ func (d *PwGoDriver) Wait(page *Page, target string) error {
 		}
 		d.page.WaitForTimeout(100)
 	}
-	return fmt.Errorf("等待超时（5s）：页面上未出现可见的 %q", target)
+	return fmt.Errorf("等待超时（5s）：页面上未出现可见的 %q（可调用 browse_screenshot 查看当前页面实际内容）", target)
 }
 
 func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {

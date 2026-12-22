@@ -124,10 +124,26 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "browse_snapshot",
-		Description: "返回当前页面的精简可访问性结构（只含交互元素，低 token）。",
+		Description: "返回当前页面的精简可访问性结构（只含交互元素，低 token）。传 delta=true 时只返回相对上次快照的元素级变化（新增/变化/移除），进一步省 token。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
+				"session_id": map[string]interface{}{"type": "string"},
+				"delta":      map[string]interface{}{"type": "boolean", "description": "只返回相对上次快照的变化（增量快照）"},
+			},
+		},
+	},
+	{
+		Name:        "browse_screenshot",
+		Description: "对当前浏览器页面截图并直接返回图片（软件内置截图，不依赖桌面截屏；窗口被遮挡/最小化也能拍，浏览器没打开时会自动拉起窗口）。当需要看页面实际长相、布局、弹窗、图表、验证码，或 DOM 定位失败需要视觉确认时调用。返回内容包含图片（PNG/JPEG）与尺寸信息；可选 path 同时保存本地文件。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"full_page":  map[string]interface{}{"type": "boolean", "description": "截整页（含滚动区域）；默认只截当前视口"},
+				"selector":   map[string]interface{}{"type": "string", "description": "可选：只截某个 CSS 选择器对应的元素"},
+				"format":     map[string]interface{}{"type": "string", "enum": []string{"png", "jpeg"}, "description": "图片格式，默认 png"},
+				"quality":    map[string]interface{}{"type": "integer", "description": "jpeg 质量 1-100，默认 80"},
+				"path":       map[string]interface{}{"type": "string", "description": "可选：同时保存到本地的文件路径（如 /tmp/page.png）"},
 				"session_id": map[string]interface{}{"type": "string"},
 			},
 		},
@@ -232,6 +248,14 @@ func handleMCP(req mcpRequest) mcpResponse {
 			Arguments map[string]interface{} `json:"arguments"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
+		if p.Name == "browse_screenshot" {
+			content, isErr := executeMCPScreenshot(p.Arguments)
+			base.Result = map[string]interface{}{
+				"content": content,
+				"isError": isErr,
+			}
+			return base
+		}
 		text, isErr := executeMCPTool(p.Name, p.Arguments)
 		base.Result = map[string]interface{}{
 			"content": []map[string]interface{}{{"type": "text", "text": text}},
@@ -293,6 +317,13 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		return appendFailure(out, res), !res.Success
 
 	case "browse_snapshot":
+		if boolArg(args, "delta") {
+			snap, delta, ok := engine.ObserveSnapshotDelta(sid)
+			if !ok {
+				return "当前会话尚无页面，请先调用 browse_navigate", true
+			}
+			return formatSnapshotDelta(snap, delta), false
+		}
 		snap, ok := engine.ObserveSnapshot(sid)
 		if !ok {
 			return "当前会话尚无页面，请先调用 browse_navigate", true
@@ -449,4 +480,19 @@ func strArg(args map[string]interface{}, key string) string {
 		return v
 	}
 	return ""
+}
+
+func boolArg(args map[string]interface{}, key string) bool {
+	if args == nil {
+		return false
+	}
+	switch v := args[key].(type) {
+	case bool:
+		return v
+	case string:
+		return parseBoolValue(v)
+	case float64:
+		return v != 0
+	}
+	return false
 }

@@ -43,6 +43,7 @@ func usage() {
   sight-browse token             打印本地 REST 令牌（给受信任的本地脚本使用）
   sight-browse quit              关闭正在运行的常驻实例（浏览器窗口与服务）
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
+  sight-browse screenshot [文件]  内置页面截图（不依赖桌面截屏，窗口最小化也能拍）
   sight-browse serve             启动可视化面板 + REST API
   sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
   sight-browse version           显示版本
@@ -104,6 +105,8 @@ func main() {
 		cmdQuit()
 	case "goal":
 		cmdGoal()
+	case "screenshot":
+		cmdScreenshot()
 	case "serve":
 		cmdServe()
 	case "mcp":
@@ -186,6 +189,7 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/task", handleTask)
 	mux.HandleFunc("/api/goal", handleGoal)
 	mux.HandleFunc("/api/snapshot", handleSnapshot)
+	mux.HandleFunc("/api/screenshot", handleScreenshot)
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
 	mux.HandleFunc("/api/approval", handleApproval)
@@ -360,6 +364,15 @@ func handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	sid := r.URL.Query().Get("session_id")
 	if sid == "" {
 		sid = envOr("BF_SESSION", "default")
+	}
+	if parseBoolValue(r.URL.Query().Get("delta")) {
+		snap, delta, ok := engine.ObserveSnapshotDelta(sid)
+		if !ok {
+			writeJSON(w, map[string]interface{}{"ok": false, "error": "会话尚无页面，请先 navigate"})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "url": snap.URL, "delta": delta, "text": formatSnapshotDelta(snap, delta)})
+		return
 	}
 	snap, ok := engine.ObserveSnapshot(sid)
 	if !ok {

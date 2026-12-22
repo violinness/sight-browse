@@ -82,6 +82,8 @@ python3 <skill目录>/scripts/sight.py run '{"task":"搜索商品","steps":[...]
 ```bash
 sight.py navigate <url> [session]      # 打开页面，返回精简结构
 sight.py snapshot [session]            # 当前页面精简结构
+sight.py snapshot [session] --delta    # 增量快照：只返回相对上次的新增/变化/移除（最省 token）
+sight.py screenshot [输出路径] [--full] [--selector CSS]  # 内置页面截图（不依赖桌面截屏/窗口是否在前台）
 sight.py click <语义目标> [session]     # 点击
 sight.py input <目标> <值> [session]    # 输入
 sight.py login-status                  # 查询登录态
@@ -121,6 +123,14 @@ sight.py upload <输入框名> <本地文件> [selector]  # 上传；多个上�
 - 可用 `sight.py trust-status` 查看当前已授权域名与策略。
 
 流程：先 `navigate` 看精简结构 → 据此决定下一步 → `input`/`click` → 再 `snapshot` 确认。
+
+## 看到页面真实长相（内置截图）
+
+需要确认布局、弹窗、图表、验证码或 DOM 定位失败时，用软件内置截图，**不要调用桌面截屏**（浏览器窗口被最小化/遮挡/在后台时桌面截屏拿不到，而内置截图直接由浏览器内核渲染，不受影响；浏览器没打开时也会自动拉起窗口）：
+
+- MCP 工具：`browse_screenshot`（返回图片内容块，可直接由多模态模型查看）；可选参数 `full_page`、`selector`、`format`（png/jpeg）、`quality`、`path`（同时保存到本地）。
+- 命令：`sight.py screenshot [输出路径] [--full] [--selector CSS]`，会保存图片并返回文件路径与尺寸。
+- 连续观察页面时优先 `snapshot --delta`，只拿变化部分，进一步省 token。
 
 ## 需要登录的站点
 

@@ -43,6 +43,7 @@ type PageDriver interface {
 	Click(page *Page, node *Node, inputs map[string]string) (next *Page, err error)
 	Wait(page *Page, target string) error
 	Snapshot(page *Page, compact bool) PageSnapshot
+	Screenshot(page *Page, opts ScreenshotOptions) (*ScreenshotResult, error)
 	Download(page *Page, node *Node, dir string) (string, error)
 	Upload(page *Page, node *Node, selector, filePath string) error
 }

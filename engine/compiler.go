@@ -145,7 +145,7 @@ var (
 	loginTriggers   = []string{"登录", "登陆", "login", "sign in", "signin", "登入"}
 	searchTriggers  = []string{"搜索一下", "搜一下", "搜索", "搜搜", "查找", "查一下", "查查", "搜", "查", "search for", "search", "find", "look up"}
 	detailTriggers  = []string{"详情", "打开", "进入", "点开", "detail", "open", "查看商品"}
-	extractTriggers = []string{"价格", "多少钱", "列出", "报告", "提取", "有哪些", "price", "list", "what are"}
+	extractTriggers = []string{"价格", "多少钱", "列出", "报告", "提取", "有哪些", "读取", "总结", "摘要", "price", "list", "what are", "read", "summarize"}
 )
 
 func containsAny(lower string, words []string) (string, bool) {
@@ -167,8 +167,39 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 		params["url"] = m
 	}
 
+	// 登录与搜索触发词位置：用于判断泛化动作（点击/输入）与它们的优先级。
+	// 例："点击登录按钮"动作词在最前 → 点击；"登录，用户名..."没有动作词 → 登录。
+	loginIdx := -1
+	if trig, ok := containsAny(lower, loginTriggers); ok {
+		loginIdx = strings.Index(lower, trig)
+	}
+	searchIdx, searchTrig := -1, ""
+	if trig, ok := containsAny(lower, searchTriggers); ok {
+		searchIdx, searchTrig = strings.Index(lower, trig), trig
+	}
+	actionFirst := func(pos int) bool {
+		if loginIdx >= 0 && pos > loginIdx {
+			return false
+		}
+		if searchIdx >= 0 && pos > searchIdx {
+			return false
+		}
+		return true
+	}
+
+	// 通用动作意图（不依赖固定站点模板）：识别"点击 X / 在 Y 输入 X"。
+	if tgt, val, pos, ok := parseInputGoal(goal); ok && actionFirst(pos) {
+		params["inputTarget"], params["inputValue"] = tgt, val
+		return "input", params
+	}
+	if tgt, pos, ok := parseClickGoal(goal); ok && actionFirst(pos) {
+		params["clickTarget"] = tgt
+		return "click", params
+	}
+
 	// 登录：触发词用小写判断，但凭据必须从原始 goal 提取，否则会把大小写改写导致登录失败。
-	if _, ok := containsAny(lower, loginTriggers); ok {
+	// 若搜索触发词出现在登录之前（如"搜索 MacBook 并点击登录"），仍按搜索处理。
+	if loginIdx >= 0 && (searchIdx < 0 || loginIdx < searchIdx) {
 		intent = "login"
 		if m := regexp.MustCompile(`(?i)(?:用户名|账号|user|username)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(goal); len(m) > 1 {
 			params["user"] = m[1]
@@ -181,9 +212,8 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 
 	// 搜索词：在搜索触发词之后，截到下一个意图词或标点前
 	keyword := ""
-	if trig, ok := containsAny(lower, searchTriggers); ok {
-		idx := strings.Index(lower, trig)
-		rest := goal[idx+len(trig):]
+	if searchIdx >= 0 {
+		rest := goal[searchIdx+len(searchTrig):]
 		// 截到"并/然后/查看价格/的"等
 		cut := len(rest)
 		for _, stop := range []string{"并", "然后", "查看", "看看", "价格", "的", "，", ",", "。", "；", ";", " and ", " then "} {
@@ -211,10 +241,61 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 		intent = "extract"
 	case wantDetail && params["url"] != "":
 		intent = "open"
+	case params["url"] != "":
+		// 只给了 URL（目标里带网址）→ 直接打开；省略固定站点模板也能泛化。
+		intent = "open"
 	default:
 		intent = "unknown"
 	}
 	return
+}
+
+// parseClickGoal 解析"点击 X / 点开 X / click X"里的目标文本，并返回动作词位置。
+func parseClickGoal(goal string) (string, int, bool) {
+	re := regexp.MustCompile(`(?i)(?:点击|点一下|点开|单击|click(?:\s+on)?|press)\s*[「"'《]?([^，,。；;！!？?\n]+)`)
+	loc := re.FindStringSubmatchIndex(goal)
+	if len(loc) < 4 {
+		return "", 0, false
+	}
+	t := strings.TrimSpace(strings.Trim(goal[loc[2]:loc[3]], "「」\"'《》”’ "))
+	t = strings.TrimSpace(strings.TrimRight(t, "吧呢啊"))
+	if t == "" {
+		return "", loc[0], false
+	}
+	return t, loc[0], true
+}
+
+// parseInputGoal 解析"在 Y 输入 X / 输入 X 到 Y / type X into Y"，并返回匹配位置。
+func parseInputGoal(goal string) (target, value string, pos int, ok bool) {
+	patterns := []struct {
+		re       *regexp.Regexp
+		swapPair bool // 第一个捕获组是值、第二个是目标
+	}{
+		{regexp.MustCompile(`(?i)(?:在|向)\s*[「"'《]?([^，,。；;\n]{1,40}?)[」"'》]?\s*(?:中|里|内)?\s*(?:输入|填写|填入|键入)\s*[「"'《]?([^，,。；;\n]+)`), false},
+		{regexp.MustCompile(`(?i)(?:输入|填写|填入|键入)\s*[「"'《]?([^，,。；;\n]+?)[」"'》]?\s*(?:到|进|至|into)\s*[「"'《]?([^，,。；;\n]+)`), true},
+		{regexp.MustCompile(`(?i)(?:input|type|enter)\s+["']?([^"'\n]+?)["']?\s+(?:into|in|to)\s+["']?([^"'\n]+)`), true},
+	}
+	for _, p := range patterns {
+		loc := p.re.FindStringSubmatchIndex(goal)
+		if len(loc) < 6 {
+			continue
+		}
+		a := strings.TrimSpace(strings.Trim(strings.TrimRight(goal[loc[2]:loc[3]], "吧呢啊"), "「」\"'《》”’ "))
+		b := strings.TrimSpace(strings.Trim(strings.TrimRight(goal[loc[4]:loc[5]], "吧呢啊"), "「」\"'《》”’ "))
+		if a == "" || b == "" {
+			continue
+		}
+		if p.swapPair {
+			value, target = a, b
+		} else {
+			target, value = a, b
+		}
+		if target == "" || value == "" {
+			continue
+		}
+		return target, value, loc[0], true
+	}
+	return "", "", 0, false
 }
 
 // playbookKey 把目标与「实际起始站点」一起作为记忆键，避免不同站点/URL 的同名目标互相污染。
@@ -291,6 +372,15 @@ func (c *Compiler) Compile(req GoalRequest) CompiledGoal {
 	return cg
 }
 
+// loginPageURL 若起始地址已是登录页（路径含 /login）则不再重复拼接。
+func loginPageURL(start string) string {
+	s := strings.TrimSuffix(strings.TrimSpace(start), "/")
+	if strings.HasSuffix(strings.ToLower(s), "/login") || strings.HasSuffix(strings.ToLower(s), "/signin") {
+		return s
+	}
+	return s + "/login"
+}
+
 func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[string]string) CompiledGoal {
 	startURL := req.URL
 	if startURL == "" {
@@ -341,7 +431,7 @@ func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[stri
 		missing := user == "" || pass == ""
 		// 安全：正式产品不再默认填 demo/secret。缺少凭据时生成占位符步骤并明确提示，
 		// 由用户本人通过 login 命令保存登录态，或在 goal 里显式提供凭据。
-		loginURL := strings.TrimSuffix(startURL, "/") + "/login"
+		loginURL := loginPageURL(startURL)
 		if missing {
 			// 不猜凭据：只打开登录页，把控制权交还给用户本人（手动输入或 login 保存登录态）。
 			steps = []Step{{Action: "navigate", URL: loginURL}}
@@ -366,6 +456,28 @@ func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[stri
 	case "open":
 		steps = []Step{{Action: "navigate", URL: startURL}}
 		expl = "识别为打开意图 → 导航到目标 URL"
+	case "click":
+		target := params["clickTarget"]
+		withURL := strings.TrimSpace(req.URL) != "" || strings.TrimSpace(params["url"]) != ""
+		if withURL {
+			steps = append(steps, Step{Action: "navigate", URL: startURL})
+		}
+		steps = append(steps, Step{Action: "click", Target: target})
+		expl = fmt.Sprintf("识别为点击意图 → 点击 [%s]", target)
+		if withURL {
+			expl += "（先打开 " + startURL + "）"
+		}
+	case "input":
+		target, value := params["inputTarget"], params["inputValue"]
+		withURL := strings.TrimSpace(req.URL) != "" || strings.TrimSpace(params["url"]) != ""
+		if withURL {
+			steps = append(steps, Step{Action: "navigate", URL: startURL})
+		}
+		steps = append(steps, Step{Action: "input", Target: target, Value: value})
+		expl = fmt.Sprintf("识别为输入意图 → 在 [%s] 输入内容", target)
+		if withURL {
+			expl += "（先打开 " + startURL + "）"
+		}
 	default:
 		return CompiledGoal{Goal: req.Goal, Intent: intent, Source: "rule"}
 	}

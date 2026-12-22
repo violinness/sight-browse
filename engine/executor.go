@@ -11,9 +11,11 @@ import (
 // SessionState 保存一个会话跨请求的状态：当前页面 + 上次 DOM hash。
 // 这让 agent 的多轮交互能保持页面位置与登录态。
 type SessionState struct {
-	page     *Page
-	lastHash string
-	inputs   map[string]string
+	page       *Page
+	lastHash   string
+	deltaElems map[string]Element
+	deltaURL   string
+	inputs     map[string]string
 }
 
 // Engine 是核心执行引擎。

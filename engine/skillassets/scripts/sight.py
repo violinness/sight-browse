@@ -10,6 +10,8 @@ sight-browse Skill 桥接脚本。
   sight.py run-file <json文件>            # 从文件读任务
   sight.py navigate <url> [session]      # 打开页面并返回精简结构
   sight.py snapshot [session]            # 当前页面精简结构
+  sight.py snapshot [session] --delta    # 增量快照：只返回相对上次的变化（最省 token）
+  sight.py screenshot [输出路径] [--full] [--selector CSS]  # 内置页面截图（不依赖桌面截屏）
   sight.py click <语义目标> [session]     # 点击
   sight.py input <目标> <值> [session]    # 输入
   sight.py tabs                          # 列出所有标签页
@@ -172,10 +174,18 @@ def rest_task(task):
         return json.loads(r.read().decode("utf-8"))
 
 
-def rest_snapshot(session):
-    qs = urllib.parse.urlencode({"session_id": session})
+def rest_snapshot(session, delta=False):
+    qs = urllib.parse.urlencode({"session_id": session, "delta": "1" if delta else "0"})
     req = urllib.request.Request(SERVE_URL + "/api/snapshot?" + qs, headers=auth_headers())
     with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def rest_screenshot(params):
+    """调用软件内置截图接口（浏览器内核直接取图，窗口不在前台也能拍）。"""
+    qs = urllib.parse.urlencode(params)
+    req = urllib.request.Request(SERVE_URL + "/api/screenshot?" + qs, headers=auth_headers())
+    with urllib.request.urlopen(req, timeout=90) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -227,6 +237,48 @@ def main():
         out({"ok": False, "error": "未找到 sight-browse 二进制。请先安装软件并运行 sight-browse init。设置 SIGHT_BROWSE_BIN 可指定路径。"})
         return
 
+    if cmd == "screenshot":
+        if not ensure_serve(binary):
+            out({"ok": False, "error": "无法启动 sight-browse serve"})
+            return
+        rest_args = list(argv[1:])
+        out_path = ""
+        params = {}
+        i = 0
+        while i < len(rest_args):
+            a = rest_args[i]
+            if a in ("--full", "--full-page"):
+                params["full_page"] = "1"
+            elif a in ("--selector", "--format") and i + 1 < len(rest_args):
+                params[a.lstrip("-")] = rest_args[i + 1]
+                i += 1
+            elif not a.startswith("-") and not out_path:
+                out_path = a
+            i += 1
+        try:
+            res = rest_screenshot(params)
+        except Exception as e:
+            out({"ok": False, "error": str(e)})
+            return
+        if not res.get("ok"):
+            out({"ok": False, "error": res.get("error", "截图失败")})
+            return
+        import base64
+        import tempfile
+        if not out_path:
+            ext = ".jpg" if res.get("mime") == "image/jpeg" else ".png"
+            out_path = os.path.join(tempfile.gettempdir(), "sight-browse-screenshot" + ext)
+        try:
+            with open(out_path, "wb") as f:
+                f.write(base64.b64decode(res.get("image_base64", "")))
+        except Exception as e:
+            out({"ok": False, "error": "保存截图失败: %s" % e})
+            return
+        out({"ok": True, "path": os.path.abspath(out_path), "url": res.get("url", ""),
+             "title": res.get("title", ""), "width": res.get("width", 0),
+             "height": res.get("height", 0), "mime": res.get("mime", "")})
+        return
+
     # 单步交互命令走常驻 serve 的 REST（会话状态跨命令保持）
     tab_cmds = ("tabs", "tabs-read", "tab-open", "tab-select", "tab-close", "tab-group",
                 "download", "upload")
@@ -245,8 +297,11 @@ def main():
                                  "options": {"compact_dom": True}})
                 out({"ok": res.get("success", False), "text": "已打开: " + res.get("final", {}).get("url", "") + "\n精简结构:\n" + res.get("final", {}).get("compact_json", "")})
             elif cmd == "snapshot":
-                res = rest_snapshot(sid)
-                out({"ok": res.get("ok", False), "text": (res.get("snapshot") or res.get("error", ""))})
+                delta = "--delta" in argv[1:]
+                snap_args = [a for a in argv[1:] if not a.startswith("--")]
+                sid = snap_args[0] if snap_args else "default"
+                res = rest_snapshot(sid, delta=delta)
+                out({"ok": res.get("ok", False), "text": (res.get("text") or res.get("snapshot") or res.get("error", ""))})
             elif cmd == "click":
                 res = rest_task({"task": "click", "session_id": sid,
                                  "steps": [{"action": "click", "target": argv[1]}],
