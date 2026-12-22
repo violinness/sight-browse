@@ -18,9 +18,11 @@ type SessionState struct {
 
 // Engine 是核心执行引擎。
 type Engine struct {
-	driver   PageDriver
-	mu       sync.Mutex
-	sessions map[string]*SessionState // sessionID -> 状态
+	driver        PageDriver
+	mu            sync.Mutex
+	execMu        sync.Mutex // 单可见窗口：同一时刻只允许一个任务驱动浏览器
+	sessions      map[string]*SessionState // sessionID -> 状态
+	activeSession string                   // 当前底层窗口绑定的会话
 }
 
 func NewEngine(d PageDriver) *Engine {
@@ -31,6 +33,8 @@ func (e *Engine) session(id string) *SessionState {
 	if id == "" {
 		id = "default"
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	s, ok := e.sessions[id]
 	if !ok {
 		s = &SessionState{inputs: map[string]string{}}
@@ -47,11 +51,45 @@ func (e *Engine) Execute(task Task) TaskResult {
 	start := time.Now()
 	startEngine := func() time.Time { return start }
 
+	// 单窗口串行：杜绝并发任务交错操作同一个 Page 与 Session 状态。
+	e.execMu.Lock()
+	defer e.execMu.Unlock()
+
 	opts := task.Options
 	driver := e.driver
-	sess := e.session(task.SessionID)
+	sid := task.SessionID
+	if sid == "" {
+		sid = "default"
+	}
+	sess := e.session(sid)
 	inputs := sess.inputs
 	page := sess.page
+
+	// 会话隔离：切换会话时把可见窗口恢复到该会话自己的页面；
+	// 新会话没有页面时，禁止直接在上一个会话的页面上点击/输入。
+	if e.activeSession != sid {
+		if page != nil && page.URL != "" {
+			if dec := globalTrust.CheckAccess(page.URL); dec.Allowed {
+				if restored, err := driver.Navigate(page.URL); err == nil {
+					page = restored
+				}
+			} else {
+				page = nil
+			}
+		} else if len(task.Steps) > 0 {
+			first := task.Steps[0].Action
+			switch first {
+			case "navigate", "tab_open", "tabs", "tabs_read", "extract":
+			default:
+				return TaskResult{
+					TaskID: task.ID, Name: task.Name, Success: false,
+					Error: fmt.Sprintf("会话 %s 尚无自己的页面，请先执行 navigate 建立页面上下文（不会操作其他会话的页面）", sid),
+					Trust: &TrustReport{Status: "session_isolation", Message: "拒绝跨会话操作共享窗口"},
+				}
+			}
+		}
+		e.activeSession = sid
+	}
 	trace := make([]StepResult, 0, len(task.Steps))
 	skipped := 0
 	succeeded := 0
@@ -187,14 +225,27 @@ func (e *Engine) Execute(task Task) TaskResult {
 	e.mu.Unlock()
 
 	elapsed := time.Since(startEngine()).Milliseconds()
+	// 凭据脱敏：Trace、结果文本、最终快照三个出口统一清洗。
+	secrets := collectTaskSecrets(task)
+	sanitizeTrace(trace, secrets)
+	snap.CompactJSON = redact(snap.CompactJSON, secrets)
+	snap.URL = redact(snap.URL, secrets)
+	snap.Title = redact(snap.Title, secrets)
+	for i := range snap.Elements {
+		snap.Elements[i].Name = redact(snap.Elements[i].Name, secrets)
+		snap.Elements[i].Text = redact(snap.Elements[i].Text, secrets)
+		snap.Elements[i].Placeholder = redact(snap.Elements[i].Placeholder, secrets)
+		snap.Elements[i].Href = redact(snap.Elements[i].Href, secrets)
+	}
 	result := TaskResult{
 		TaskID:  task.ID,
-		Name:    task.Name,
+		Name:    redact(task.Name, secrets),
 		Success: succeeded == len(task.Steps) && len(task.Steps) > 0,
 		Final:   snap,
 		Trace:   trace,
 	}
 	if trustReport != nil {
+		trustReport.Message = redact(trustReport.Message, secrets)
 		result.Trust = trustReport
 		if !result.Success {
 			result.Error = trustReport.Message
@@ -263,7 +314,11 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 			}
 			inputs[normalize(s.Target)] = s.Value
 			inputs[s.Target] = s.Value
-			sr.Detail = fmt.Sprintf("已在 [%s] 输入 %q", info.Matched, s.Value)
+			if isSensitiveTarget(s.Target) || isSensitiveTarget(s.Selector) {
+				sr.Detail = fmt.Sprintf("已在 [%s] 输入 %s（凭据已脱敏）", info.Matched, redacted)
+			} else {
+				sr.Detail = fmt.Sprintf("已在 [%s] 输入 %q", info.Matched, s.Value)
+			}
 		} else {
 			// 敏感操作人工审批闸门：提交/付款/发消息/删除前必须等人确认。
 			domain := ""

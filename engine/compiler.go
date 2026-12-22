@@ -62,9 +62,10 @@ var globalCompiler = NewCompiler()
 func runGoal(req GoalRequest, eng *Engine) (string, bool) {
 	cg := globalCompiler.Compile(req)
 	if cg.Intent == "unknown" {
-		return "无法理解目标：" + cg.Explanation, true
+		return "无法理解目标：" + redact(cg.Explanation, collectSecrets(req)), true
 	}
 	res := eng.Execute(cg.Task)
+	secrets := append(collectSecrets(req), collectTaskSecrets(cg.Task)...)
 	var out strings.Builder
 	fmt.Fprintf(&out, "目标: %s\n意图: %s | 编译来源: %s | 编译token: %d\n",
 		cg.Goal, cg.Intent, cg.Source, cg.CompileTokens)
@@ -84,7 +85,7 @@ func runGoal(req GoalRequest, eng *Engine) (string, bool) {
 			}
 		}
 	}
-	return out.String(), !res.Success
+	return redact(out.String(), secrets), !res.Success
 }
 
 func (c *Compiler) load() {
@@ -216,28 +217,57 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 	return
 }
 
-// playbookKey 把目标与起始站点一起作为记忆键，避免不同站点的同名目标互相污染。
+// playbookKey 把目标与「实际起始站点」一起作为记忆键，避免不同站点/URL 的同名目标互相污染。
 func playbookKey(goal, url string) string {
-	return normalizeGoal(goal) + "|" + strings.ToLower(strings.TrimSpace(url))
+	u := strings.TrimSpace(url)
+	if i := strings.IndexAny(u, "#?"); i >= 0 {
+		u = u[:i]
+	}
+	u = strings.TrimSuffix(strings.ToLower(u), "/")
+	return normalizeGoal(goal) + "|" + u
+}
+
+// resolveStartURL 计算真正的起始 URL，供编译与记忆键共用。
+func resolveStartURL(req GoalRequest, params map[string]string) string {
+	if u := strings.TrimSpace(req.URL); u != "" {
+		return u
+	}
+	if u := strings.TrimSpace(params["url"]); u != "" {
+		return u
+	}
+	return "https://shop.example.com/"
 }
 
 // Compile 把目标编译成 Task。规则模板 + playbook 记忆，全程本地零 API 依赖。
 func (c *Compiler) Compile(req GoalRequest) CompiledGoal {
-	key := playbookKey(req.Goal, req.URL)
+	secrets := collectSecrets(req)
+	intent, params := detectIntent(req.Goal)
+	startURL := resolveStartURL(req, params)
+	key := playbookKey(req.Goal, startURL)
 
 	c.mu.Lock()
 	if hit, ok := c.book[key]; ok {
 		c.mu.Unlock()
-		out := hit
-		out.Source = "playbook"
-		out.CompileTokens = 0
-		out.Task.SessionID = req.SessionID
-		out.Explanation = "♻️ 命中操作记忆，直接复用已验证的步骤（零编译 token）"
-		return out
+		// 防御：任何带凭据占位符的记忆都不可用，直接回退规则编译
+		hasPlaceholder := false
+		for _, s := range hit.Task.Steps {
+			if strings.Contains(s.Value, "${credential:") {
+				hasPlaceholder = true
+				break
+			}
+		}
+		if !hasPlaceholder {
+			out := hit
+			out.Source = "playbook"
+			out.CompileTokens = 0
+			out.Task.SessionID = req.SessionID
+			out.Explanation = "♻️ 命中操作记忆，直接复用已验证的步骤（零编译 token）"
+			return out
+		}
+	} else {
+		c.mu.Unlock()
 	}
-	c.mu.Unlock()
 
-	intent, params := detectIntent(req.Goal)
 	cg := c.compileByRule(req, intent, params)
 	if cg.Intent == "unknown" {
 		cg = CompiledGoal{
@@ -248,12 +278,16 @@ func (c *Compiler) Compile(req GoalRequest) CompiledGoal {
 		return cg
 	}
 
-	// 存入 playbook（记录起始URL，保证跨进程加载后 key 一致）
-	cg.StartURL = req.URL
-	c.mu.Lock()
-	c.book[key] = cg
-	c.save()
-	c.mu.Unlock()
+	// 记录实际起始 URL，保证跨进程加载后 key 一致
+	cg.StartURL = startURL
+	// 凭据安全：含登录/凭据素材的编译结果绝不写入 playbook；其余也先脱敏再落盘
+	if !hasSensitiveMaterial(cg, secrets) {
+		clean := sanitizeCompiled(cg, secrets)
+		c.mu.Lock()
+		c.book[key] = clean
+		c.save()
+		c.mu.Unlock()
+	}
 	return cg
 }
 

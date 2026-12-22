@@ -277,12 +277,16 @@ func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	defer d.mu.Unlock()
 	var loc playwright.Locator
 	if node.Placeholder != "" {
-		loc = d.page.GetByPlaceholder(node.Placeholder).First()
+		loc = d.page.GetByPlaceholder(node.Placeholder)
 	} else if node.Name != "" {
 		role := playwright.AriaRole(roleString(node.Role))
-		loc = d.page.GetByRole(role, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+		loc = d.page.GetByRole(role, playwright.PageGetByRoleOptions{Name: node.Name})
 	} else {
 		return fmt.Errorf("无法定位输入框 %q", node.Name)
+	}
+	loc, err := uniqueLocator(loc, fmt.Sprintf("输入框 %q", node.Name))
+	if err != nil {
+		return err
 	}
 	if err := loc.Fill(value); err != nil {
 		return err
@@ -302,7 +306,10 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	loc := d.locatorFor(d.page, node)
+	loc, err := d.locatorFor(d.page, node)
+	if err != nil {
+		return nil, err
+	}
 	if err := loc.Click(); err != nil {
 		return nil, err
 	}
@@ -314,11 +321,11 @@ func (d *PwGoDriver) Wait(page *Page, target string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	loc := d.page.GetByText(target, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
-	_, err := loc.Count()
-	if err != nil {
-		return err
-	}
-	return nil
+	// 真正等待目标变为可见，而不是只检查定位器数量（动态加载页面必须等到状态达成）。
+	return loc.WaitFor(playwright.LocatorWaitForOptions{
+		State:   playwright.WaitForSelectorStateVisible,
+		Timeout: playwright.Float(5000),
+	})
 }
 
 func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
@@ -335,16 +342,33 @@ func (d *PwGoDriver) Evaluate(js string) (interface{}, error) {
 	return d.page.Evaluate(js)
 }
 
-// locatorFor 按语义节点构造定位器，供点击 / 下载 / 上传复用。
-func (d *PwGoDriver) locatorFor(p playwright.Page, node *Node) playwright.Locator {
+// uniqueLocator 验证定位结果的唯一性：0 个报错，多个返回歧义信息，禁止 .First() 盲点。
+func uniqueLocator(loc playwright.Locator, desc string) (playwright.Locator, error) {
+	cnt, err := loc.Count()
+	if err != nil {
+		return nil, err
+	}
+	if cnt == 0 {
+		return nil, fmt.Errorf("未找到可交互元素: %s", desc)
+	}
+	if cnt > 1 {
+		return nil, fmt.Errorf("定位歧义: %s 匹配到 %d 个元素，请使用更具体的语义目标或 selector", desc, cnt)
+	}
+	return loc.First(), nil
+}
+
+// locatorFor 按语义节点构造并验证唯一性的定位器，供点击 / 下载复用。
+func (d *PwGoDriver) locatorFor(p playwright.Page, node *Node) (playwright.Locator, error) {
+	var loc playwright.Locator
 	switch node.Role {
 	case "button":
-		return p.GetByRole(*playwright.AriaRoleButton, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+		loc = p.GetByRole(*playwright.AriaRoleButton, playwright.PageGetByRoleOptions{Name: node.Name})
 	case "link":
-		return p.GetByRole(*playwright.AriaRoleLink, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+		loc = p.GetByRole(*playwright.AriaRoleLink, playwright.PageGetByRoleOptions{Name: node.Name})
 	default:
-		return p.GetByText(node.Name, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
+		loc = p.GetByText(node.Name, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)})
 	}
+	return uniqueLocator(loc, fmt.Sprintf("[%s] %s", node.Role, node.Name))
 }
 
 // Download 点击触发下载并把文件保存到本地目录（默认 ~/Downloads）。
@@ -362,7 +386,10 @@ func (d *PwGoDriver) Download(page *Page, node *Node, dir string) (string, error
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
 	}
-	loc := d.locatorFor(d.page, node)
+	loc, err := d.locatorFor(d.page, node)
+	if err != nil {
+		return "", err
+	}
 	dl, err := d.page.ExpectDownload(func() error { return loc.Click() })
 	if err != nil {
 		return "", err
@@ -421,7 +448,11 @@ func (d *PwGoDriver) Upload(page *Page, node *Node, filePath string) error {
 	if node.Placeholder != "" {
 		loc = d.page.GetByPlaceholder(node.Placeholder).First()
 	} else if node.Name != "" {
-		loc = d.locatorFor(d.page, node)
+		var err error
+		loc, err = d.locatorFor(d.page, node)
+		if err != nil {
+			return err
+		}
 	} else {
 		return fmt.Errorf("未找到文件输入框")
 	}
