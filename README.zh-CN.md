@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.0">★ 公开版本 v1.2.0 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.1">★ 公开版本 v1.2.1 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
@@ -41,14 +41,14 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.2.0
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.2.1
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.2.0-mac.dmg`、`dist/sight-browse-1.2.0-mac.pkg`、`dist/sight-browse-1.2.0-setup.exe` | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
+| **安装包**（选一个） | `dist/sight-browse-1.2.1-mac.dmg`、`dist/sight-browse-1.2.1-mac.pkg`、`dist/sight-browse-1.2.1-setup.exe` | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
 | **一份 Skill** | `dist/sight-browse-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**

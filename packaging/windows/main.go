@@ -18,7 +18,7 @@ import (
 //go:embed assets/sight-browse.exe
 var payload []byte
 
-const version = "1.2.0"
+const version = "1.2.1"
 
 var user32 = syscall.NewLazyDLL("user32.dll")
 var procMessageBox = user32.NewProc("MessageBoxW")

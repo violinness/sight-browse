@@ -19,14 +19,14 @@
 
 ## 零、安装包 + 一份 Skill（推荐交付方式）
 
-> **下载地址（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.2.0
+> **下载地址（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.2.1
 > GitHub Release 附件可直接下载，无需 GitHub 账号；用 `SHA256SUMS.txt` 校验完整性。
 
 面向最终用户只需交付两份文件：
 
 | 文件 | 说明 |
 |---|---|
-| `dist/sight-browse-1.2.0-mac.dmg` / `-mac.pkg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；Windows 原生向导） |
+| `dist/sight-browse-1.2.1-mac.dmg` / `-mac.pkg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；Windows 原生向导） |
 | `dist/sight-browse-skill.zip` | 独立 Skill 包，解压后交给你的 Agent |
 
 1. **安装软件**：双击安装包。会自动把程序装到用户目录、加入 PATH、创建桌面快捷方式、注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），并在首次启动时下载 Chromium 运行时（约 300MB，需联网）。
