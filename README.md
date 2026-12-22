@@ -146,7 +146,9 @@ sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
 
-常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_HEADED=1`（显示浏览器窗口）、`BF_BROWSER`。
+**浏览器始终以有头模式运行** —— 你会看到真实窗口打开页面、点击、输入，任务完成后窗口保持打开，不会自动关闭。不提供无头模式。
+
+常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_BROWSER`。
 
 ---
 

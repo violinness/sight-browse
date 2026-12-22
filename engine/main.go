@@ -29,7 +29,7 @@ func usage() {
 环境变量:
   BF_PORT           serve 端口，默认 8080
   BF_BROWSER        chromium（默认）/ firefox / webkit
-  BF_HEADED=1       显示浏览器窗口（默认无头）
+  浏览器窗口         始终有头显示，任务完成后保持打开，不提供无头模式
   BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
   BF_SESSION        默认会话ID
 
@@ -207,8 +207,9 @@ func cmdGoal() {
 	eng := newEngine()
 	out, isErr := runGoal(GoalRequest{Goal: goal, URL: url, SessionID: sid}, eng)
 	fmt.Println(out)
+	// 有头模式：任务完成后保持窗口打开，让用户能看到最终结果
 	if d, ok := eng.driver.(*PwGoDriver); ok {
-		d.Close()
+		d.KeepWindowOpen()
 	}
 	if isErr {
 		os.Exit(1)

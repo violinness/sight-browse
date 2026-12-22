@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mxschmitt/playwright-go"
 )
@@ -58,10 +59,9 @@ func (d *PwGoDriver) EnsureStarted() error {
 	if err != nil {
 		return fmt.Errorf("启动 playwright: %w", err)
 	}
-	headed := os.Getenv("BF_HEADED") == "1"
-
+	// 始终以有头模式启动：浏览器窗口常驻可见，用户能随时看到自动化的全过程。
 	browser, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
-		Headless: playwright.Bool(!headed),
+		Headless: playwright.Bool(false),
 	})
 	if err != nil {
 		pw.Stop()
@@ -105,6 +105,23 @@ func (d *PwGoDriver) Close() {
 		d.pw.Stop()
 	}
 	d.started = false
+}
+
+// KeepWindowOpen 让有头浏览器窗口保持打开，直到用户手动关闭窗口。
+// 用于 CLI 短命令场景：任务执行完后不再立即退出，方便用户查看自动化过程。
+// 注意：MCP / serve 是常驻进程，本来就不需要调用这个方法。
+func (d *PwGoDriver) KeepWindowOpen() {
+	if !d.started || d.page == nil {
+		return
+	}
+	fmt.Println("浏览器窗口保持打开中，关闭窗口或按 Ctrl+C 结束...")
+	for {
+		time.Sleep(2 * time.Second)
+		if d.page.IsClosed() {
+			fmt.Println("窗口已关闭，退出。")
+			break
+		}
+	}
 }
 
 // 把演示域名映射到本地测试站；其他 URL 原样访问。

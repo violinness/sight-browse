@@ -86,7 +86,6 @@ sight-browse version           显示程序版本与驱动版本
 环境变量：
 - `BF_PORT`：serve 端口，默认 8080
 - `BF_PROFILE`：使用哪个登录态 profile（与 login 时的名字一致，agent 自动带登录态）
-- `BF_HEADED=1`：显示浏览器窗口（默认无头）
 - `BF_MODE=model`：用内置模拟页面（不启动真浏览器，仅本地演示用）
 - `BF_BROWSER`：chromium/firefox/webkit
 - `PLAYWRIGHT_DOWNLOAD_HOST`：自定义浏览器下载镜像
@@ -229,8 +228,8 @@ curl http://localhost:8080/api/presets
 **Q: 必须联网吗？**
 首次 `init` 需要联网下载浏览器。之后完全离线可用。
 
-**Q: 浏览器窗口看不见？**
-默认无头。设 `BF_HEADED=1` 可显示窗口（调试用）。
+**Q: 浏览器窗口会一直开着吗？**
+会。浏览器始终以有头模式运行，窗口全程可见，任务完成后保持打开（CLI 命令需关闭窗口或按 Ctrl+C 才退出）。不提供无头模式。
 
 **Q: 支持哪些网站？**
 所有网站。真正用真实 Chromium 渲染任意 URL。`shop.example.com` 是内置的测试演示站，会映射到本地测试页。

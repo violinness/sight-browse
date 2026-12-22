@@ -38,4 +38,4 @@ export SIGHT_BROWSE_BIN=/绝对路径/sight-browse
 - **init 下载失败**：检查网络。首次需联网下载 Chromium，之后离线可用。
 - **macOS 提示"无法打开，来自未知开发者"**：`chmod +x sight-browse`，或在系统设置里允许。
 - **Windows PowerShell 无法识别命令**：确认已将安装目录加入 PATH，重开终端。
-- **无头模式看不到浏览器**：正常，默认无头。需要看窗口时设 `BF_HEADED=1`。
+- **浏览器窗口一贯可见**：本引擎始终以有头模式运行，无无头模式。任务完成后窗口保持打开，方便查看结果。
