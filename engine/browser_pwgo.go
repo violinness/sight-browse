@@ -302,15 +302,7 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var loc playwright.Locator
-	switch node.Role {
-	case "button":
-		loc = d.page.GetByRole(*playwright.AriaRoleButton, playwright.PageGetByRoleOptions{Name: node.Name}).First()
-	case "link":
-		loc = d.page.GetByRole(*playwright.AriaRoleLink, playwright.PageGetByRoleOptions{Name: node.Name}).First()
-	default:
-		loc = d.page.GetByText(node.Name, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
-	}
+	loc := d.locatorFor(d.page, node)
 	if err := loc.Click(); err != nil {
 		return nil, err
 	}
@@ -331,4 +323,79 @@ func (d *PwGoDriver) Wait(page *Page, target string) error {
 
 func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
 	return (&MockDriver{}).Snapshot(page, compact)
+}
+
+// locatorFor 按语义节点构造定位器，供点击 / 下载 / 上传复用。
+func (d *PwGoDriver) locatorFor(p playwright.Page, node *Node) playwright.Locator {
+	switch node.Role {
+	case "button":
+		return p.GetByRole(*playwright.AriaRoleButton, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+	case "link":
+		return p.GetByRole(*playwright.AriaRoleLink, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+	default:
+		return p.GetByText(node.Name, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
+	}
+}
+
+// Download 点击触发下载并把文件保存到本地目录（默认 ~/Downloads）。
+func (d *PwGoDriver) Download(page *Page, node *Node, dir string) (string, error) {
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		dir = filepath.Join(home, "Downloads")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", err
+	}
+	loc := d.locatorFor(d.page, node)
+	dl, err := d.page.ExpectDownload(func() error { return loc.Click() })
+	if err != nil {
+		return "", err
+	}
+	name := dl.SuggestedFilename()
+	if name == "" {
+		name = "download"
+	}
+	name = filepath.Base(name)
+	dest := filepath.Join(dir, name)
+	if _, err := os.Stat(dest); err == nil {
+		ext := filepath.Ext(name)
+		base := strings.TrimSuffix(name, ext)
+		dest = filepath.Join(dir, fmt.Sprintf("%s-%d%s", base, time.Now().Unix(), ext))
+	}
+	if err := dl.SaveAs(dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+// Upload 把本地文件设置到文件输入框（对标 ChatGPT 代填表单中的附件上传）。
+func (d *PwGoDriver) Upload(page *Page, node *Node, filePath string) error {
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if filePath == "" {
+		return fmt.Errorf("缺少本地文件路径")
+	}
+	abs, err := filepath.Abs(filePath)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(abs); err != nil {
+		return fmt.Errorf("本地文件不可用: %w", err)
+	}
+	var loc playwright.Locator
+	if node.Placeholder != "" {
+		loc = d.page.GetByPlaceholder(node.Placeholder).First()
+	} else if node.Name != "" {
+		loc = d.locatorFor(d.page, node)
+	} else {
+		loc = d.page.Locator("input[type=file]").First()
+	}
+	return loc.SetInputFiles([]string{abs})
 }

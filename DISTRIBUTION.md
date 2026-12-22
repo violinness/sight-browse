@@ -194,7 +194,9 @@ Agent 只需传一句自然语言，不用写步骤：
 }
 ```
 
-`target` 用**语义名称**（元素文字、placeholder、aria-label），不用 CSS 选择器。`action` 支持：`navigate` / `input` / `click` / `wait` / `scroll` / `extract`。
+`target` 用**语义名称**（元素文字、placeholder、aria-label），不用 CSS 选择器。`action` 支持：`navigate` / `input` / `click` / `wait` / `scroll` / `extract`，以及 `tabs` / `tab_open` / `tab_select` / `tab_close` / `tabs_read` / `tab_group`（多标签页）和 `download` / `upload`（文件传输）。
+
+点击「提交订单 / 付款 / 立即购买 / 发送消息 / 删除」等敏感按钮时会自动暂停，在可见浏览器窗口弹出审批页；用户可用 `sight-browse approve [once|always]` / `reject` 或页面按钮决策，超时自动拒绝。
 
 **session_id 的作用**：同一个 id 的多轮调用共享页面状态和登录态，适合需要登录、多步填表的场景。
 

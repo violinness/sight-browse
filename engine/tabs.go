@@ -1,0 +1,251 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mxschmitt/playwright-go"
+)
+
+// 多标签页能力：对标 ChatGPT 的 @chrome 跨标签页读取与 Work 标签管理。
+// 所有标签都在同一个可见 Chromium 窗口内，用户随时能看到。
+
+func tabGroupsFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".sight-browse")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "tab-groups.json"), nil
+}
+
+func loadTabGroups() map[string][]string {
+	out := map[string][]string{}
+	if p, err := tabGroupsFile(); err == nil {
+		if b, err := os.ReadFile(p); err == nil {
+			_ = json.Unmarshal(b, &out)
+		}
+	}
+	return out
+}
+
+func saveTabGroups(groups map[string][]string) error {
+	p, err := tabGroupsFile()
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(groups, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, b, 0600)
+}
+
+func groupForURL(groups map[string][]string, rawURL string) string {
+	for name, urls := range groups {
+		for _, u := range urls {
+			if u == rawURL || (u != "" && strings.Contains(rawURL, u)) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+func (d *PwGoDriver) Tabs() ([]TabInfo, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	pages := d.context.Pages()
+	groups := loadTabGroups()
+	out := make([]TabInfo, 0, len(pages))
+	for i, p := range pages {
+		title, _ := p.Title()
+		u := p.URL()
+		out = append(out, TabInfo{
+			Index: i, URL: u, Title: title,
+			Active: d.page != nil && p == d.page,
+			Group:  groupForURL(groups, u),
+		})
+	}
+	return out, nil
+}
+
+func (d *PwGoDriver) NewTab(url string) (*Page, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, err := d.context.NewPage()
+	if err != nil {
+		return nil, err
+	}
+	if url != "" && url != "about:blank" {
+		waitUntil := playwright.WaitUntilState("domcontentloaded")
+		if _, err := p.Goto(url, playwright.PageGotoOptions{WaitUntil: &waitUntil}); err != nil {
+			_ = p.Close()
+			return nil, err
+		}
+	}
+	d.page = p
+	return d.buildPageFrom(p)
+}
+
+func (d *PwGoDriver) SelectTab(index int) (*Page, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	pages := d.context.Pages()
+	if index < 0 || index >= len(pages) {
+		return nil, fmt.Errorf("标签索引越界: %d（共 %d 个标签）", index, len(pages))
+	}
+	p := pages[index]
+	_ = p.BringToFront()
+	d.page = p
+	return d.buildPageFrom(p)
+}
+
+func (d *PwGoDriver) CloseTab(index int) (*Page, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	pages := d.context.Pages()
+	if len(pages) <= 1 {
+		return nil, fmt.Errorf("至少保留一个标签页")
+	}
+	if index < 0 || index >= len(pages) {
+		return nil, fmt.Errorf("标签索引越界: %d（共 %d 个标签）", index, len(pages))
+	}
+	closing := pages[index]
+	wasActive := d.page != nil && closing == d.page
+	if err := closing.Close(); err != nil {
+		return nil, err
+	}
+	remaining := d.context.Pages()
+	if wasActive || d.page == nil || d.page.IsClosed() {
+		if len(remaining) > 0 {
+			_ = remaining[0].BringToFront()
+			d.page = remaining[0]
+		} else {
+			d.page = nil
+		}
+	}
+	if d.page == nil {
+		return &Page{}, nil
+	}
+	return d.buildPageFrom(d.page)
+}
+
+// GroupTabs 按名称把当前标签页做逻辑分组（持久化到 tab-groups.json），便于跨会话复用。
+func (d *PwGoDriver) GroupTabs(group string) error {
+	group = strings.TrimSpace(group)
+	if group == "" {
+		return fmt.Errorf("分组名称不能为空")
+	}
+	tabs, err := d.Tabs()
+	if err != nil {
+		return err
+	}
+	groups := loadTabGroups()
+	urls := make([]string, 0, len(tabs))
+	for _, t := range tabs {
+		if t.URL != "" && t.URL != "about:blank" {
+			urls = append(urls, t.URL)
+		}
+	}
+	groups[group] = urls
+	return saveTabGroups(groups)
+}
+
+const tabReadJS = `() => {
+	const re = /noise|ad|advert|recommend|footer|推荐|广告/i;
+	const sel = 'a,button,input,h1,h2,h3,[role],textarea,select';
+	const els = [];
+	document.querySelectorAll(sel).forEach((n) => {
+		const cs = getComputedStyle(n);
+		if (cs.display === 'none' || cs.visibility === 'hidden') return;
+		if (els.length >= 25) return;
+		const tag = n.tagName.toLowerCase();
+		let role = n.getAttribute('role') || '';
+		if (!role) {
+			if (tag === 'a') role = 'link';
+			else if (tag === 'button') role = 'button';
+			else if (tag === 'input'||tag === 'textarea') role = 'textbox';
+		}
+		const name = n.getAttribute('aria-label') || (n.getAttribute('placeholder')||'') || (n.textContent||'').trim().slice(0,60);
+		els.push({role, name});
+	});
+	const text = (document.body ? document.body.innerText : '').replace(/\s+/g,' ').trim().slice(0,800);
+	return {elements: els, text};
+}`
+
+func (d *PwGoDriver) buildTabSnapshot(index int, p playwright.Page) TabSnapshot {
+	snap := TabSnapshot{Index: index, URL: p.URL()}
+	snap.Title, _ = p.Title()
+	raw, err := p.Evaluate(tabReadJS)
+	if err != nil {
+		return snap
+	}
+	m, ok := raw.(map[string]interface{})
+	if !ok {
+		return snap
+	}
+	snap.Text = str(m, "text")
+	if arr, ok := m["elements"].([]interface{}); ok {
+		for _, item := range arr {
+			em, ok := item.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			name := strings.TrimSpace(str(em, "name"))
+			if name == "" {
+				continue
+			}
+			snap.Elements = append(snap.Elements, TabElement{
+				Role: str(em, "role"), Name: name,
+			})
+		}
+	}
+	return snap
+}
+
+// ReadAllTabs 一次读取所有标签页的精简内容（对标 @chrome 跨页汇总，低 token）。
+func (d *PwGoDriver) ReadAllTabs() ([]TabSnapshot, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	pages := d.context.Pages()
+	out := make([]TabSnapshot, 0, len(pages))
+	for i, p := range pages {
+		out = append(out, d.buildTabSnapshot(i, p))
+	}
+	return out, nil
+}
+
+// buildPageFrom 在已有 page 上构造统一 Page 模型（d.mu 已持有）。
+func (d *PwGoDriver) buildPageFrom(p playwright.Page) (*Page, error) {
+	prev := d.page
+	d.page = p
+	pg, err := d.buildPage()
+	d.page = prev
+	return pg, err
+}

@@ -65,7 +65,7 @@ python3 scripts/sight.py goal "搜索 MacBook 并列出价格"
 }
 ```
 
-Agent 会看到 8 个工具：
+Agent 会看到 11 个工具：
 
 | 工具 | 用途 |
 |---|---|
@@ -74,6 +74,8 @@ Agent 会看到 8 个工具：
 | `browse_navigate` / `browse_snapshot` / `browse_click` / `browse_input` | 单步交互，配合 `session_id` 保持页面状态 |
 | `browse_login_status` | 查询当前登录态 profile |
 | `browse_trust_status` | 只读查询逐站授权与合规策略 |
+| `browse_tabs` / `browse_tabs_read` | 标签页管理与一次跨页读取汇总（对标 `@chrome`） |
+| `browse_file` | 文件下载 / 上传 |
 
 ### 方式 C：REST API
 
@@ -125,7 +127,9 @@ curl -X POST http://localhost:8080/api/goal \
 | 增量更新 | 页面结构无变化时不重复返回整棵树 |
 | 失败恢复 | 自动重试 + 换定位策略 + 断点式返回错误 |
 | 登录态复用 | `sight-browse login <url> <profile>` 手动登录一次，之后 `BF_PROFILE=<profile>` 自动带登录态 |
-| 信任与合规 | 诚实 UA、逐站授权、robots.txt 预检、动作限速、风控挑战即停（与 GPT 授权 Agent 对齐） |
+| 信任与合规 | 诚实 UA、逐站授权、robots.txt 预检、动作限速、风控挑战即停、敏感操作人工审批 |
+| 多标签页 | 列表/新建/切换/关闭/逻辑分组，一次跨页读取汇总（对标 `@chrome`） |
+| 文件传输 | 点击触发下载到本地，或把本地文件上传到页面输入框 |
 
 ---
 
@@ -143,6 +147,8 @@ sight-browse login <url> [p]   有头登录并保存登录态
 sight-browse allow <域名>...    逐站授权（未授权域名默认拒绝）
 sight-browse deny <域名>...     明确拒绝某域名
 sight-browse unallow <域名>...  撤销授权/拒绝
+sight-browse approve [once|always]  批准待确认的敏感操作
+sight-browse reject            拒绝待确认的敏感操作
 sight-browse trust             查看信任与合规策略
 sight-browse goal "<目标>"      一句话目标，自动翻译执行
 sight-browse serve             面板 + REST API（默认 8080）

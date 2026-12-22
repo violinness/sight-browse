@@ -88,6 +88,29 @@ sight.py login-status                  # 查询登录态
 sight.py trust-status                  # 查询信任与合规策略（只读）
 ```
 
+## 多标签页与跨页汇总（对标 ChatGPT @chrome）
+
+```bash
+sight.py tabs                          # 列出当前所有标签页
+sight.py tabs-read                     # 一次读取所有标签页的精简内容与文本，直接汇总对比
+sight.py tab-open <url>                # 新开标签页（同样受逐站授权与 robots 保护）
+sight.py tab-select <index>            # 切换标签页
+sight.py tab-close <index>             # 关闭标签页
+sight.py tab-group <组名>              # 按名称给当前标签做逻辑分组
+sight.py download <按钮名> [目录]       # 触发下载并保存到本机（默认 ~/Downloads）
+sight.py upload <输入框名> <本地文件>   # 把本地文件上传到页面
+```
+
+跨多个标签页比价、对比资料时，优先一次 `tabs-read`，不要逐页 `navigate` + `snapshot`。
+
+## 敏感操作人工审批
+
+点击「提交订单 / 付款 / 立即购买 / 发送消息 / 删除 / submit / checkout」等敏感按钮时，引擎会**自动暂停**并在可见浏览器窗口弹出审批页，同时可通过 `sight-browse approve [once|always]` / `sight-browse reject` 在终端决策。
+
+- Agent 调用会阻塞直到用户决策或超时（默认 120 秒），超时自动拒绝。
+- 把审批状态转达给用户，请他本人在可见窗口或终端确认；**不要自行绕过或代用户批准**。
+- 用户选择「始终允许」后，仅对该域名的同一敏感词长期生效，可在 `~/.sight-browse/trust.json` 撤销。
+
 ## 信任与合规（与 GPT 浏览器 Agent 对齐）
 
 软件默认启用**逐站授权 + robots.txt 预检 + 动作限速 + 风控即停**，与 GPT 的授权 Agent 走同一条合规路径：

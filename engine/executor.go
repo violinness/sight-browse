@@ -112,6 +112,9 @@ func (e *Engine) Execute(task Task) TaskResult {
 		sr.Elapsed = time.Since(stepStart).Milliseconds()
 		trace = append(trace, sr)
 		if err != nil {
+			if strings.Contains(err.Error(), "审批") || strings.Contains(err.Error(), "敏感操作") {
+				trustReport = &TrustReport{Status: "approval_denied", Message: err.Error()}
+			}
 			break // 失败即返回，让 AI 决定下一步（断点语义）
 		}
 		if page != nil {
@@ -167,6 +170,14 @@ func (e *Engine) Execute(task Task) TaskResult {
 			sess.lastHash = h
 		}
 		e.mu.Unlock()
+	}
+	// 跨标签页结果不被增量折叠，确保 Agent 一次拿到完整汇总。
+	if len(trace) > 0 {
+		last := trace[len(trace)-1]
+		if last.OK && (last.Action == "tabs" || last.Action == "tabs_read") {
+			snap.CompactJSON = last.Detail
+			snap.Changed = true
+		}
 	}
 
 	// 保存页面状态回 session，供 agent 多轮交互复用（登录态、当前位置等）
@@ -254,6 +265,21 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 			inputs[s.Target] = s.Value
 			sr.Detail = fmt.Sprintf("已在 [%s] 输入 %q", info.Matched, s.Value)
 		} else {
+			// 敏感操作人工审批闸门：提交/付款/发消息/删除前必须等人确认。
+			domain := ""
+			if u, parseErr := url.Parse((*page).URL); parseErr == nil {
+				domain = normalizeDomain(u.Host)
+			}
+			label := s.Target
+			if info != nil && info.Matched != "" {
+				label = info.Matched
+			}
+			if kw := SensitiveKeyword(s.Target + " " + label); kw != "" {
+				if err := waitForApproval(domain,
+					fmt.Sprintf("点击 [%s]（%s）", label, (*page).URL), kw, sr.Index); err != nil {
+					return err
+				}
+			}
 			next, err := driver.Click(*page, node, inputs)
 			if err != nil {
 				return err
@@ -276,6 +302,80 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 
 	case "extract":
 		sr.Detail = "已提取当前页面精简结构"
+
+	case "tabs", "tab_open", "tab_select", "tab_close", "tabs_read", "tab_group":
+		td, ok := driver.(TabDriver)
+		if !ok {
+			return fmt.Errorf("当前驱动不支持多标签页操作")
+		}
+		switch s.Action {
+		case "tabs":
+			list, err := td.Tabs()
+			if err != nil {
+				return err
+			}
+			sr.Detail = mustJSON(list)
+		case "tabs_read":
+			snaps, err := td.ReadAllTabs()
+			if err != nil {
+				return err
+			}
+			sr.Detail = mustJSON(snaps)
+		case "tab_open":
+			dec := globalTrust.CheckAccess(s.URL)
+			if !dec.Allowed {
+				return fmt.Errorf("%s", dec.Reason)
+			}
+			p, err := td.NewTab(s.URL)
+			if err != nil {
+				return err
+			}
+			*page = p
+			sr.Detail = fmt.Sprintf("已打开新标签: %s", p.URL)
+		case "tab_select":
+			p, err := td.SelectTab(s.Index)
+			if err != nil {
+				return err
+			}
+			*page = p
+			sr.Detail = fmt.Sprintf("已切换到标签 %d: %s", s.Index, p.URL)
+		case "tab_close":
+			p, err := td.CloseTab(s.Index)
+			if err != nil {
+				return err
+			}
+			*page = p
+			sr.Detail = fmt.Sprintf("已关闭标签 %d", s.Index)
+		case "tab_group":
+			if err := td.GroupTabs(s.Value); err != nil {
+				return err
+			}
+			sr.Detail = fmt.Sprintf("已保存标签分组: %s", s.Value)
+		}
+
+	case "download", "upload":
+		if *page == nil {
+			return fmt.Errorf("%s 之前需要先 navigate", s.Action)
+		}
+		node, info, err := driver.Find(*page, s.Target, s.Selector, true)
+		if info != nil {
+			sr.Locate = info
+		}
+		if err != nil {
+			return err
+		}
+		if s.Action == "download" {
+			dest, err := driver.Download(*page, node, s.Value)
+			if err != nil {
+				return err
+			}
+			sr.Detail = fmt.Sprintf("已下载到: %s", dest)
+		} else {
+			if err := driver.Upload(*page, node, s.File); err != nil {
+				return err
+			}
+			sr.Detail = fmt.Sprintf("已上传: %s", s.File)
+		}
 
 	default:
 		return fmt.Errorf("未知 action: %s", s.Action)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -41,6 +43,42 @@ type PageDriver interface {
 	Click(page *Page, node *Node, inputs map[string]string) (next *Page, err error)
 	Wait(page *Page, target string) error
 	Snapshot(page *Page, compact bool) PageSnapshot
+	Download(page *Page, node *Node, dir string) (string, error)
+	Upload(page *Page, node *Node, filePath string) error
+}
+
+// TabInfo 描述一个已打开的浏览器标签页。
+type TabInfo struct {
+	Index  int    `json:"index"`
+	URL    string `json:"url"`
+	Title  string `json:"title"`
+	Active bool   `json:"active"`
+	Group  string `json:"group,omitempty"`
+}
+
+// TabElement 是跨页读取中的极简元素（只保留语义名，最省 token）。
+type TabElement struct {
+	Role string `json:"role,omitempty"`
+	Name string `json:"name"`
+}
+
+// TabSnapshot 是一次跨标签页读取中的单个标签精简内容。
+type TabSnapshot struct {
+	Index    int          `json:"index"`
+	URL      string       `json:"url"`
+	Title    string       `json:"title"`
+	Elements []TabElement `json:"elements,omitempty"`
+	Text     string       `json:"text,omitempty"`
+}
+
+// TabDriver 是可选的多标签页能力（真实浏览器实现，模拟驱动不实现）。
+type TabDriver interface {
+	Tabs() ([]TabInfo, error)
+	NewTab(url string) (*Page, error)
+	SelectTab(index int) (*Page, error)
+	CloseTab(index int) (*Page, error)
+	ReadAllTabs() ([]TabSnapshot, error)
+	GroupTabs(group string) error
 }
 
 // ---------- 内置模拟电商站 ----------
@@ -326,6 +364,26 @@ type compactElement struct {
 	N string `json:"n,omitempty"`
 	P string `json:"p,omitempty"`
 	T string `json:"t,omitempty"`
+}
+
+// Download/Upload 在模拟模式下只返回占位，真实行为由 PwGoDriver 提供。
+func (d *MockDriver) Download(page *Page, node *Node, dir string) (string, error) {
+	return filepath.Join(dirOrDownloads(dir), "mock-download.txt"), nil
+}
+
+func (d *MockDriver) Upload(page *Page, node *Node, filePath string) error {
+	if filePath == "" {
+		return fmt.Errorf("缺少本地文件路径")
+	}
+	return nil
+}
+
+func dirOrDownloads(dir string) string {
+	if dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Downloads")
 }
 
 func (d *MockDriver) Snapshot(page *Page, compact bool) PageSnapshot {

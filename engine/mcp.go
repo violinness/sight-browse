@@ -95,10 +95,12 @@ var mcpTools = []mcpTool{
 					"items": map[string]interface{}{
 						"type": "object",
 						"properties": map[string]interface{}{
-							"action": map[string]interface{}{"type": "string", "enum": []string{"navigate", "input", "click", "wait", "scroll", "extract"}},
-							"url": map[string]interface{}{"type": "string", "description": "navigate 的目标 URL"},
+							"action": map[string]interface{}{"type": "string", "enum": []string{"navigate", "input", "click", "wait", "scroll", "extract", "tabs", "tab_open", "tab_select", "tab_close", "tabs_read", "tab_group", "download", "upload"}},
+							"url": map[string]interface{}{"type": "string", "description": "navigate / tab_open 的目标 URL"},
 							"target": map[string]interface{}{"type": "string", "description": "语义目标，如 搜索框 / 登录按钮"},
-							"value": map[string]interface{}{"type": "string", "description": "input 的输入值"},
+							"value": map[string]interface{}{"type": "string", "description": "input 的输入值；download 时为保存目录"},
+							"file": map[string]interface{}{"type": "string", "description": "upload 时的本地文件路径"},
+							"index": map[string]interface{}{"type": "integer", "description": "tab_select / tab_close 的标签索引"},
 						},
 						"required": []string{"action"},
 					},
@@ -169,6 +171,42 @@ var mcpTools = []mcpTool{
 		InputSchema: map[string]interface{}{
 			"type":       "object",
 			"properties": map[string]interface{}{},
+		},
+	},
+	{
+		Name: "browse_tabs",
+		Description: "管理可见浏览器窗口中的标签页：list 列出、open 新开、select 切换、close 关闭、group 逻辑分组。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"op":    map[string]interface{}{"type": "string", "enum": []string{"list", "open", "select", "close", "group"}},
+				"url":   map[string]interface{}{"type": "string", "description": "open 时的目标 URL"},
+				"index": map[string]interface{}{"type": "integer", "description": "select / close 时的标签索引"},
+				"group": map[string]interface{}{"type": "string", "description": "group 时的分组名称"},
+			},
+			"required": []string{"op"},
+		},
+	},
+	{
+		Name: "browse_tabs_read",
+		Description: "一次读取所有已打开标签页的精简内容并汇总（对标 ChatGPT 的 @chrome 跨页读取），只需一次调用、低 token。",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+	},
+	{
+		Name: "browse_file",
+		Description: "下载当前页面文件到本机（默认 ~/Downloads）或把本地文件上传到页面文件输入框。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"op":     map[string]interface{}{"type": "string", "enum": []string{"download", "upload"}},
+				"target": map[string]interface{}{"type": "string", "description": "触发下载或上传输入框的语义名称"},
+				"dir":    map[string]interface{}{"type": "string", "description": "download 的保存目录"},
+				"file":   map[string]interface{}{"type": "string", "description": "upload 的本地文件路径"},
+			},
+			"required": []string{"op", "target"},
 		},
 	},
 }
@@ -294,6 +332,77 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		b, _ := json.MarshalIndent(globalTrust.Summary(), "", "  ")
 		return string(b), false
 
+	case "browse_tabs":
+		op := strArg(args, "op")
+		if op == "" {
+			op = "list"
+		}
+		var step Step
+		switch op {
+		case "list":
+			step = Step{Action: "tabs"}
+		case "open":
+			step = Step{Action: "tab_open", URL: strArg(args, "url")}
+			if step.URL == "" {
+				return "缺少 url 参数", true
+			}
+		case "select":
+			step = Step{Action: "tab_select", Index: intArg(args, "index")}
+		case "close":
+			step = Step{Action: "tab_close", Index: intArg(args, "index")}
+		case "group":
+			step = Step{Action: "tab_group", Value: strArg(args, "group")}
+			if step.Value == "" {
+				return "缺少 group 参数", true
+			}
+		default:
+			return "未知标签操作: " + op, true
+		}
+		res := engine.Execute(Task{Name: "tabs:" + op, SessionID: sid, Steps: []Step{step}, Options: DefaultOptions()})
+		out := res.Final.CompactJSON
+		if !res.Success {
+			for _, s := range res.Trace {
+				if !s.OK {
+					out += "\n失败: " + s.Error
+				}
+			}
+		}
+		return out, !res.Success
+
+	case "browse_tabs_read":
+		res := engine.Execute(Task{Name: "tabs_read", SessionID: sid,
+			Steps: []Step{{Action: "tabs_read"}}, Options: DefaultOptions()})
+		return res.Final.CompactJSON, !res.Success
+
+	case "browse_file":
+		op := strArg(args, "op")
+		target := strArg(args, "target")
+		if target == "" {
+			return "缺少 target 参数", true
+		}
+		var step Step
+		switch op {
+		case "download":
+			step = Step{Action: "download", Target: target, Value: strArg(args, "dir")}
+		case "upload":
+			step = Step{Action: "upload", Target: target, File: strArg(args, "file")}
+			if step.File == "" {
+				return "缺少 file 参数", true
+			}
+		default:
+			return "未知文件操作: " + op, true
+		}
+		res := engine.Execute(Task{Name: "file:" + op, SessionID: sid, Steps: []Step{step}, Options: DefaultOptions()})
+		out := res.Final.CompactJSON
+		if !res.Success {
+			for _, s := range res.Trace {
+				if !s.OK {
+					out += "\n失败: " + s.Error
+				}
+			}
+		}
+		return out, !res.Success
+
 	default:
 		return "未知工具: " + name, true
 	}
@@ -313,6 +422,23 @@ func appendFailure(out string, res TaskResult) string {
 		}
 	}
 	return out + "\n" + res.Error
+}
+
+func intArg(args map[string]interface{}, key string) int {
+	if args == nil {
+		return 0
+	}
+	switch v := args[key].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case string:
+		var n int
+		_, _ = fmt.Sscanf(v, "%d", &n)
+		return n
+	}
+	return 0
 }
 
 func strArg(args map[string]interface{}, key string) string {

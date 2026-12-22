@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,8 @@ func usage() {
   sight-browse allow <域名>...    逐站授权（与 GPT 一致；未授权域名默认拒绝访问）
   sight-browse deny <域名>...     明确拒绝某域名
   sight-browse unallow <域名>...  撤销授权或拒绝
+  sight-browse approve [once|always]  批准待确认的敏感操作
+  sight-browse reject            拒绝待确认的敏感操作
   sight-browse trust             查看信任与合规策略、已授权域名
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
   sight-browse serve             启动可视化面板 + REST API（默认端口 8080）
@@ -75,6 +78,10 @@ func main() {
 		cmdGrant("deny")
 	case "unallow":
 		cmdGrant("remove")
+	case "approve":
+		cmdApprove()
+	case "reject":
+		cmdReject()
 	case "trust":
 		cmdTrust()
 	case "goal":
@@ -144,7 +151,10 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/snapshot", handleSnapshot)
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
+	mux.HandleFunc("/api/approval", handleApproval)
 	mux.HandleFunc("/", handleStatic)
+
+	setupApprovalHooks(port)
 
 	printUsageNotice()
 	if openDesktop {
@@ -316,6 +326,101 @@ func handleClose(w http.ResponseWriter, r *http.Request) {
 
 func handleTrust(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, globalTrust.Summary())
+}
+
+func handleApproval(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		req, err := ReadApproval()
+		if err != nil {
+			writeJSON(w, map[string]interface{}{"pending": false})
+			return
+		}
+		writeJSON(w, map[string]interface{}{"pending": req.Status == approvalPending, "request": req})
+	case http.MethodPost:
+		var body struct {
+			Decision string `json:"decision"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		req, err := ResolveApproval(body.Decision)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "request": req})
+	default:
+		http.Error(w, "GET/POST only", http.StatusMethodNotAllowed)
+	}
+}
+
+// setupApprovalHooks 在可见窗口中弹出审批页，用户决策后自动收起并回到原标签。
+func setupApprovalHooks(port string) {
+	var mu sync.Mutex
+	approvalTab := -1
+	prevTab := -1
+
+	SetApprovalHooks(func(req ApprovalRequest) {
+		td, ok := engine.driver.(TabDriver)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		prevTab = -1
+		approvalTab = -1
+		if tabs, err := td.Tabs(); err == nil {
+			for _, t := range tabs {
+				if t.Active {
+					prevTab = t.Index
+					break
+				}
+			}
+		}
+		target := fmt.Sprintf("http://127.0.0.1:%s/approval.html", port)
+		if _, err := td.NewTab(target); err == nil {
+			if tabs, err := td.Tabs(); err == nil {
+				for _, t := range tabs {
+					if strings.Contains(t.URL, "/approval.html") {
+						approvalTab = t.Index
+					}
+				}
+			}
+		}
+	}, func() {
+		td, ok := engine.driver.(TabDriver)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if approvalTab >= 0 {
+			tabs, err := td.Tabs()
+			if err == nil {
+				idx := -1
+				if approvalTab < len(tabs) && strings.Contains(tabs[approvalTab].URL, "/approval.html") {
+					idx = approvalTab
+				} else {
+					for i, t := range tabs {
+						if strings.Contains(t.URL, "/approval.html") {
+							idx = i
+							break
+						}
+					}
+				}
+				if idx >= 0 {
+					_, _ = td.CloseTab(idx)
+					if idx <= prevTab && prevTab > 0 {
+						prevTab--
+					}
+				}
+			}
+		}
+		if prevTab >= 0 {
+			_, _ = td.SelectTab(prevTab)
+		}
+		approvalTab = -1
+		prevTab = -1
+	})
 }
 
 // cmdGrant 由用户本人执行逐站授权/拒绝，避免 Agent 自行给自己放权。

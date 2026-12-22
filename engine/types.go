@@ -4,12 +4,14 @@ package main
 // Target 使用"语义"描述（如"搜索框"、"登录按钮"），而不是 CSS 选择器，
 // 这样 AI 不需要阅读原始 HTML 也能指定操作对象。
 type Step struct {
-	Action   string `json:"action"`              // navigate | input | click | wait | scroll | extract
-	URL      string `json:"url,omitempty"`       // navigate 使用
+	Action   string `json:"action"`              // navigate | input | click | wait | scroll | extract | tabs | tab_open | tab_select | tab_close | tabs_read | tab_group | upload | download
+	URL      string `json:"url,omitempty"`       // navigate / tab_open 使用
 	Target   string `json:"target,omitempty"`    // 语义目标，如 "搜索框"
-	Value    string `json:"value,omitempty"`     // input 使用
+	Value    string `json:"value,omitempty"`     // input 使用；tab_group 时为组名
 	Selector string `json:"selector,omitempty"`  // 可选：精确选择器（语义定位失败时的兜底）
 	Timeout  int    `json:"timeout,omitempty"`   // 毫秒，wait 使用
+	Index    int    `json:"index,omitempty"`     // tab_select / tab_close 使用
+	File     string `json:"file,omitempty"`      // upload 使用的本地文件路径
 }
 
 // Task 是 AI 一次性提交的完整任务。

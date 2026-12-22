@@ -12,6 +12,14 @@ sight-browse Skill 桥接脚本。
   sight.py snapshot [session]            # 当前页面精简结构
   sight.py click <语义目标> [session]     # 点击
   sight.py input <目标> <值> [session]    # 输入
+  sight.py tabs                          # 列出所有标签页
+  sight.py tabs-read                     # 一次读取所有标签页精简内容（对标 @chrome）
+  sight.py tab-open <url>                # 新开标签页
+  sight.py tab-select <index>            # 切换标签页
+  sight.py tab-close <index>             # 关闭标签页
+  sight.py tab-group <组名>              # 逻辑分组当前标签页
+  sight.py download <按钮名> [目录]       # 点击触发下载并保存到本机
+  sight.py upload <输入框名> <本地文件>   # 上传本地文件到页面
   sight.py login-status                  # 查询登录态
   sight.py trust-status                  # 查询信任与合规策略（只读）
   sight.py setup                          # 配置 MCP 客户端
@@ -180,7 +188,9 @@ def main():
         return
 
     # 单步交互命令走常驻 serve 的 REST（会话状态跨命令保持）
-    if cmd in ("navigate", "snapshot", "click", "input"):
+    tab_cmds = ("tabs", "tabs-read", "tab-open", "tab-select", "tab-close", "tab-group",
+                "download", "upload")
+    if cmd in ("navigate", "snapshot", "click", "input") + tab_cmds:
         if not ensure_serve(binary):
             out({"ok": False, "error": "无法启动 sight-browse serve（单步交互需要它保持会话）"})
             return
@@ -207,6 +217,26 @@ def main():
                                  "steps": [{"action": "input", "target": argv[1], "value": argv[2]}],
                                  "options": {"compact_dom": True}})
                 out({"ok": res.get("success", False), "text": "已输入: " + argv[1]})
+            elif cmd in tab_cmds:
+                act = {
+                    "tabs": {"action": "tabs"},
+                    "tabs-read": {"action": "tabs_read"},
+                    "tab-open": {"action": "tab_open", "url": argv[1] if len(argv) > 1 else ""},
+                    "tab-select": {"action": "tab_select", "index": int(argv[1]) if len(argv) > 1 and argv[1].lstrip('-').isdigit() else 0},
+                    "tab-close": {"action": "tab_close", "index": int(argv[1]) if len(argv) > 1 and argv[1].lstrip('-').isdigit() else 0},
+                    "tab-group": {"action": "tab_group", "value": argv[1] if len(argv) > 1 else ""},
+                    "download": {"action": "download", "target": argv[1] if len(argv) > 1 else "",
+                                 "value": argv[2] if len(argv) > 2 else ""},
+                    "upload": {"action": "upload", "target": argv[1] if len(argv) > 1 else "",
+                               "file": argv[2] if len(argv) > 2 else ""},
+                }[cmd]
+                res = rest_task({"task": cmd, "session_id": sid, "steps": [act],
+                                 "options": {"compact_dom": True}})
+                ok = res.get("success", False)
+                text = res.get("final", {}).get("compact_json", "")
+                if not ok:
+                    text += "\n" + str(res.get("error") or "")
+                out({"ok": ok, "text": text})
         except Exception as e:
             out({"ok": False, "error": str(e)})
         return
