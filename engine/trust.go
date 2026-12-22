@@ -18,7 +18,7 @@ import (
 // 不提供任何反检测、指纹伪造或验证码绕过能力。
 
 const (
-	trustProduct = "SightBrowse/1.1 (+authorized-agent)"
+	trustProduct = "SightBrowse/1.2 (+authorized-agent)"
 	trustUAFlag  = "SightBrowse"
 	defaultPace  = 600 // 动作最小间隔（毫秒）
 	minPace      = 200 // 不允许设置为更低，避免机器式高频操作

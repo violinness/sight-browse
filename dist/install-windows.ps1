@@ -1,5 +1,5 @@
 # sight-browse 轻量命令行安装 (Windows)
-# 推荐直接双击 sight-browse-1.1.0-setup.exe 原生安装器。
+# 推荐直接双击 sight-browse-1.2.0-setup.exe 原生安装器。
 # 用法：PowerShell 执行：
 #   powershell -ExecutionPolicy Bypass -File install-windows.ps1
 

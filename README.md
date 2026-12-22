@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.1.0">★ Public Release v1.1.0 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.0">★ Public Release v1.2.0 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
@@ -51,7 +51,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.1.0-mac.dmg`, `-mac.pkg`, `-setup.exe` | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
+| **Installer** (pick one) | `sight-browse-1.2.0-mac.dmg`, `-mac.pkg`, `-setup.exe` | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
 | **One Skill** | `sight-browse-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
 1. Install the package (macOS: drag `.app` to Applications or run `.pkg`; Windows: run `.exe`). First launch downloads Chromium (~300 MB, with automatic mirror fallback).
@@ -217,7 +217,7 @@ GPT's browser Agent does not make bot detection disappear. It makes its identity
 
 | GPT's approach | sight-browse equivalent |
 |---|---|
-| `ChatGPT-User` UA / per-site consent | Real Chromium UA + `SightBrowse/1.1 (+authorized-agent)`; `sight-browse allow <domain>` run by the user |
+| `ChatGPT-User` UA / per-site consent | Real Chromium UA + `SightBrowse/1.2 (+authorized-agent)`; `sight-browse allow <domain>` run by the user |
 | Respect `robots.txt`, rate limits | Pre-check `robots.txt` (product-specific group before `*`), 600 ms minimum step interval, step cap, one site at a time |
 | Human in the loop, never force through | Pause on CAPTCHA / 403 / 429 / challenge pages and hand the visible window back to you |
 

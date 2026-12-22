@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.1.0">★ 公开版本 v1.1.0 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.0">★ 公开版本 v1.2.0 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
@@ -41,14 +41,14 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.1.0
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.2.0
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.1.0-mac.dmg`、`dist/sight-browse-1.1.0-mac.pkg`、`dist/sight-browse-1.1.0-setup.exe` | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
+| **安装包**（选一个） | `dist/sight-browse-1.2.0-mac.dmg`、`dist/sight-browse-1.2.0-mac.pkg`、`dist/sight-browse-1.2.0-setup.exe` | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
 | **一份 Skill** | `dist/sight-browse-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
@@ -215,7 +215,7 @@ GPT 的浏览器 Agent 并不是「让反爬检测不到」，而是**身份可�
 
 | GPT 的做法 | sight-browse 对应实现 |
 |---|---|
-| `ChatGPT-User` / 逐站授权弹窗 | 真实 Chromium UA + `SightBrowse/1.1 (+authorized-agent)` 标识；`sight-browse allow <域名>` 由用户本人逐站授权 |
+| `ChatGPT-User` / 逐站授权弹窗 | 真实 Chromium UA + `SightBrowse/1.2 (+authorized-agent)` 标识；`sight-browse allow <域名>` 由用户本人逐站授权 |
 | 遵守 `robots.txt`、限速 | 访问前预检 `robots.txt`（专属组优先于 `*`），默认动作最小间隔 600ms、单任务步数上限、单站串行 |
 | 人在环路、不硬闯 | 命中验证码 / 403 / 429 / 挑战页立即暂停，保持可见窗口交还用户人工处理 |
 
