@@ -15,6 +15,9 @@
 
 ## 零、安装包 + 一份 Skill（推荐交付方式）
 
+> **下载地址（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.1.0
+> GitHub Release 附件可直接下载，无需 GitHub 账号；用 `SHA256SUMS.txt` 校验完整性。
+
 面向最终用户只需交付两份文件：
 
 | 文件 | 说明 |

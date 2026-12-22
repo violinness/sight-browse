@@ -18,6 +18,9 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.1.0
+> 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
+
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
