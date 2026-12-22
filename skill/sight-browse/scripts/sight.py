@@ -13,6 +13,7 @@ sight-browse Skill 桥接脚本。
   sight.py click <语义目标> [session]     # 点击
   sight.py input <目标> <值> [session]    # 输入
   sight.py login-status                  # 查询登录态
+  sight.py trust-status                  # 查询信任与合规策略（只读）
   sight.py setup                          # 配置 MCP 客户端
 
 所有命令输出 JSON 到 stdout（便于 agent 解析）。
@@ -229,6 +230,8 @@ def main():
             r = client.tool("browse_run_task", task)
         elif cmd == "login-status":
             r = client.tool("browse_login_status", {})
+        elif cmd == "trust-status":
+            r = client.tool("browse_trust_status", {})
         else:
             out({"ok": False, "error": "未知命令: " + cmd})
             return

@@ -55,7 +55,18 @@ func cmdLogin() {
 	}
 	defer browser.Close()
 
-	ctx, err := browser.NewContext()
+	ctxOpts := playwright.BrowserNewContextOptions{}
+	if probe, e := browser.NewContext(); e == nil {
+		if p, e := probe.NewPage(); e == nil {
+			if raw, e := p.Evaluate("() => navigator.userAgent"); e == nil {
+				if realUA, ok := raw.(string); ok {
+					ctxOpts.UserAgent = playwright.String(globalTrust.UserAgent(realUA))
+				}
+			}
+		}
+		probe.Close()
+	}
+	ctx, err := browser.NewContext(ctxOpts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "创建上下文失败:", err)
 		os.Exit(1)

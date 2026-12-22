@@ -69,6 +69,17 @@ func (d *PwGoDriver) EnsureStarted() error {
 	}
 
 	ctxOpts := playwright.BrowserNewContextOptions{}
+	// 与 GPT 对齐的诚实身份：读取真实 Chromium UA 后追加 SightBrowse 标识，不伪造平台/版本。
+	if probe, e := browser.NewContext(); e == nil {
+		if p, e := probe.NewPage(); e == nil {
+			if raw, e := p.Evaluate("() => navigator.userAgent"); e == nil {
+				if realUA, ok := raw.(string); ok {
+					ctxOpts.UserAgent = playwright.String(globalTrust.UserAgent(realUA))
+				}
+			}
+		}
+		probe.Close()
+	}
 	if d.persist {
 		// 加载登录态（cookies + localStorage）
 		if stateFile, err := profileStateFile(d.profile); err == nil {
@@ -141,6 +152,7 @@ func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 	if err := d.EnsureStarted(); err != nil {
 		return nil, err
 	}
+	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	target := url
@@ -149,12 +161,25 @@ func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 		target = mapURLForPW(target)
 	}
 	waitUntil := playwright.WaitUntilState("domcontentloaded")
-	if _, err := d.page.Goto(target, playwright.PageGotoOptions{
+	resp, err := d.page.Goto(target, playwright.PageGotoOptions{
 		WaitUntil: &waitUntil,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
-	return d.buildPage()
+	if resp != nil {
+		if reason := DetectChallenge("", "", resp.Status()); reason != "" {
+			return nil, fmt.Errorf("%s；引擎已暂停，请到可见浏览器窗口人工处理（不自动绕过）", reason)
+		}
+	}
+	pg, err := d.buildPage()
+	if err != nil {
+		return nil, err
+	}
+	if reason := DetectChallenge(pg.Title, pageText(pg), 0); reason != "" {
+		return nil, fmt.Errorf("%s；引擎已暂停，请到可见浏览器窗口人工处理（不自动绕过）", reason)
+	}
+	return pg, nil
 }
 
 // buildPage 从真实 DOM 提取交互元素（DOM 精简），转成统一 Node 模型。
@@ -236,6 +261,7 @@ func (d *PwGoDriver) Find(page *Page, target, selector string, smart bool) (*Nod
 }
 
 func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
+	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var loc playwright.Locator
@@ -262,6 +288,7 @@ func roleString(role string) string {
 }
 
 func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*Page, error) {
+	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var loc playwright.Locator

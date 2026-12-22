@@ -163,6 +163,14 @@ var mcpTools = []mcpTool{
 			"properties": map[string]interface{}{},
 		},
 	},
+	{
+		Name: "browse_trust_status",
+		Description: "只读查询信任与合规策略（逐站授权列表、限速、robots 规则说明）。遇到未授权域名时请把提示转达给用户，由用户本人运行 sight-browse allow <域名>，Agent 不可自行授权。",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+	},
 }
 
 func handleMCP(req mcpRequest) mcpResponse {
@@ -242,7 +250,8 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		task := Task{Name: "navigate", SessionID: sid,
 			Steps: []Step{{Action: "navigate", URL: url}}, Options: DefaultOptions()}
 		res := engine.Execute(task)
-		return fmt.Sprintf("已打开: %s\n精简页面:\n%s", res.Final.URL, res.Final.CompactJSON), !res.Success
+		out := fmt.Sprintf("已打开: %s\n精简页面:\n%s", res.Final.URL, res.Final.CompactJSON)
+		return appendFailure(out, res), !res.Success
 
 	case "browse_snapshot":
 		sess := engine.session(sid)
@@ -256,14 +265,16 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		task := Task{Name: "click", SessionID: sid,
 			Steps: []Step{{Action: "click", Target: strArg(args, "target")}}, Options: DefaultOptions()}
 		res := engine.Execute(task)
-		return fmt.Sprintf("点击结果: %s\n%s", res.Final.URL, res.Final.CompactJSON), !res.Success
+		out := fmt.Sprintf("点击结果: %s\n%s", res.Final.URL, res.Final.CompactJSON)
+		return appendFailure(out, res), !res.Success
 
 	case "browse_input":
 		task := Task{Name: "input", SessionID: sid,
 			Steps: []Step{{Action: "input", Target: strArg(args, "target"), Value: strArg(args, "value")}},
 			Options: DefaultOptions()}
 		res := engine.Execute(task)
-		return fmt.Sprintf("输入完成\n%s", res.Final.CompactJSON), !res.Success
+		out := fmt.Sprintf("输入完成\n%s", res.Final.CompactJSON)
+		return appendFailure(out, res), !res.Success
 
 	case "browse_login_status":
 		profile := os.Getenv("BF_PROFILE")
@@ -279,9 +290,29 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		}
 		return fmt.Sprintf("当前 profile: %s\n登录态: 未保存。\n如需访问需登录的站点，请先运行: sight-browse login <url> %s", profile, profile), false
 
+	case "browse_trust_status":
+		b, _ := json.MarshalIndent(globalTrust.Summary(), "", "  ")
+		return string(b), false
+
 	default:
 		return "未知工具: " + name, true
 	}
+}
+
+// appendFailure 把失败原因（含逐站授权 / 风控提示）附在工具输出末尾。
+func appendFailure(out string, res TaskResult) string {
+	if res.Success {
+		return out
+	}
+	if res.Trust != nil && res.Trust.Status != "ok" {
+		return out + fmt.Sprintf("\n合规状态: %s - %s", res.Trust.Status, res.Trust.Message)
+	}
+	for _, s := range res.Trace {
+		if !s.OK {
+			return out + fmt.Sprintf("\n失败步骤: %s %s - %s", s.Action, s.Target, s.Error)
+		}
+	}
+	return out + "\n" + res.Error
 }
 
 func strArg(args map[string]interface{}, key string) string {

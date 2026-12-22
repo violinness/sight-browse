@@ -85,7 +85,17 @@ sight.py snapshot [session]            # 当前页面精简结构
 sight.py click <语义目标> [session]     # 点击
 sight.py input <目标> <值> [session]    # 输入
 sight.py login-status                  # 查询登录态
+sight.py trust-status                  # 查询信任与合规策略（只读）
 ```
+
+## 信任与合规（与 GPT 浏览器 Agent 对齐）
+
+软件默认启用**逐站授权 + robots.txt 预检 + 动作限速 + 风控即停**，与 GPT 的授权 Agent 走同一条合规路径：
+
+- 访问未授权的第三方域名会被拒绝，返回提示 `sight-browse allow <域名>`。**请把该提示转达给用户，由用户本人执行授权；Agent 不得自行给自己放权。**
+- UA 使用真实 Chromium 标识并附加 `SightBrowse/1.1 (+authorized-agent)`，不伪装、不反检测。
+- 遇到验证码 / 403 / 429 / 人机验证挑战页时立即停止，把可见浏览器窗口交还用户人工处理。**绝不尝试绕过或自动过验证码。**
+- 可用 `sight.py trust-status` 查看当前已授权域名与策略。
 
 流程：先 `navigate` 看精简结构 → 据此决定下一步 → `input`/`click` → 再 `snapshot` 确认。
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -55,9 +56,36 @@ func (e *Engine) Execute(task Task) TaskResult {
 	skipped := 0
 	succeeded := 0
 
+	trust := globalTrust
+	var trustReport *TrustReport
+	checkedDomain := ""
+	stopTrust := func(status, domain, msg string, sr *StepResult, elapsed int64) {
+		trustReport = &TrustReport{Status: status, Domain: domain, Message: msg}
+		sr.OK = false
+		sr.Error = msg
+		sr.Elapsed = elapsed
+		trace = append(trace, *sr)
+	}
+
 	for i, step := range task.Steps {
 		stepStart := time.Now()
 		sr := StepResult{Index: i, Action: step.Action, Target: step.Target}
+		if i >= trust.MaxSteps() {
+			stopTrust("step_limit", "", fmt.Sprintf("单任务最多 %d 步，请拆分任务", trust.MaxSteps()), &sr, time.Since(stepStart).Milliseconds())
+			break
+		}
+		if step.Action == "navigate" {
+			dec := trust.CheckAccess(step.URL)
+			if !dec.Allowed {
+				status := "blocked_by_policy"
+				if strings.Contains(dec.Reason, "robots.txt") {
+					status = "robots_disallow"
+				}
+				stopTrust(status, dec.Domain, dec.Reason, &sr, time.Since(stepStart).Milliseconds())
+				break
+			}
+			checkedDomain = dec.Domain
+		}
 		var err error
 		maxAttempts := 1
 		if opts.AutoRetry {
@@ -85,6 +113,34 @@ func (e *Engine) Execute(task Task) TaskResult {
 		trace = append(trace, sr)
 		if err != nil {
 			break // 失败即返回，让 AI 决定下一步（断点语义）
+		}
+		if page != nil {
+			if u, parseErr := url.Parse(page.URL); parseErr == nil && u.Host != "" {
+				domain := normalizeDomain(u.Host)
+				if domain != checkedDomain {
+					dec := trust.CheckAccess(page.URL)
+					if !dec.Allowed {
+						status := "blocked_by_policy"
+						if strings.Contains(dec.Reason, "robots.txt") {
+							status = "robots_disallow"
+						}
+						trustReport = &TrustReport{Status: status, Domain: dec.Domain, Message: dec.Reason}
+						trace[len(trace)-1].OK = false
+						trace[len(trace)-1].Error = dec.Reason
+						succeeded--
+						break
+					}
+					checkedDomain = dec.Domain
+				}
+				if reason := DetectChallenge(page.Title, pageText(page), 0); reason != "" {
+					trustReport = &TrustReport{Status: "challenge_detected", Domain: domain,
+						Message: reason + "，已暂停；请到可见浏览器窗口人工处理，引擎不自动绕过"}
+					trace[len(trace)-1].OK = false
+					trace[len(trace)-1].Error = trustReport.Message
+					succeeded--
+					break
+				}
+			}
 		}
 		time.Sleep(12 * time.Millisecond) // 模拟一次真实浏览器操作的耗时
 	}
@@ -127,7 +183,15 @@ func (e *Engine) Execute(task Task) TaskResult {
 		Final:   snap,
 		Trace:   trace,
 	}
-	if !result.Success {
+	if trustReport != nil {
+		result.Trust = trustReport
+		if !result.Success {
+			result.Error = trustReport.Message
+		}
+	} else {
+		result.Trust = &TrustReport{Status: "ok"}
+	}
+	if !result.Success && result.Error == "" {
 		result.Error = "任务未全部完成，详见 trace"
 	}
 
@@ -358,6 +422,27 @@ func Presets() []Preset {
 			}},
 		},
 	}
+}
+
+// pageText 汇总页面上可见文字，用于风控挑战页识别。
+func pageText(p *Page) string {
+	if p == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(p.Title)
+	for _, n := range p.Nodes {
+		if n == nil {
+			continue
+		}
+		b.WriteByte(' ')
+		b.WriteString(n.Name)
+		b.WriteString(n.Text)
+		if b.Len() > 4096 {
+			break
+		}
+	}
+	return b.String()
 }
 
 // 供前端展示用的辅助函数

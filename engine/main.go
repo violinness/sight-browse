@@ -21,6 +21,10 @@ func usage() {
   sight-browse status            查看浏览器运行时状态与缓存占用
   sight-browse setup             自动配置 Claude/Cursor 等 MCP 客户端（一条命令搞定）
   sight-browse login <url> [p]   有头登录站点并保存登录态到 profile（p 默认为 default）
+  sight-browse allow <域名>...    逐站授权（与 GPT 一致；未授权域名默认拒绝访问）
+  sight-browse deny <域名>...     明确拒绝某域名
+  sight-browse unallow <域名>...  撤销授权或拒绝
+  sight-browse trust             查看信任与合规策略、已授权域名
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
   sight-browse serve             启动可视化面板 + REST API（默认端口 8080）
   sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
@@ -32,6 +36,9 @@ func usage() {
   浏览器窗口         始终有头显示，任务完成后保持打开，不提供无头模式
   BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
   BF_SESSION        默认会话ID
+
+信任与合规（与 GPT 浏览器 Agent 对齐）：诚实 UA 标识、逐站授权、robots.txt 预检、
+动作限速、风控挑战即停；不提供反检测或验证码绕过。配置见 ~/.sight-browse/trust.json
 
 Agent 接入：在 MCP 客户端配置本可执行文件，command 指向 sight-browse，args 为 ["mcp"]`)
 }
@@ -52,6 +59,14 @@ func main() {
 		cmdSetup()
 	case "login":
 		cmdLogin()
+	case "allow":
+		cmdGrant("allow")
+	case "deny":
+		cmdGrant("deny")
+	case "unallow":
+		cmdGrant("remove")
+	case "trust":
+		cmdTrust()
 	case "goal":
 		cmdGoal()
 	case "serve":
@@ -109,6 +124,7 @@ func cmdServe() {
 	mux.HandleFunc("/api/compare", handleCompare)
 	mux.HandleFunc("/api/snapshot", handleSnapshot)
 	mux.HandleFunc("/api/close", handleClose)
+	mux.HandleFunc("/api/trust", handleTrust)
 	mux.HandleFunc("/", handleStatic)
 
 	printUsageNotice()
@@ -249,6 +265,45 @@ func handleClose(w http.ResponseWriter, r *http.Request) {
 		d.Close()
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func handleTrust(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, globalTrust.Summary())
+}
+
+// cmdGrant 由用户本人执行逐站授权/拒绝，避免 Agent 自行给自己放权。
+func cmdGrant(action string) {
+	if len(os.Args) < 3 {
+		fmt.Printf("用法: sight-browse %s <域名>...\n例:   sight-browse %s dev.example.com\n", os.Args[1], os.Args[1])
+		return
+	}
+	for _, raw := range os.Args[2:] {
+		if strings.HasPrefix(raw, "-") {
+			continue
+		}
+		domain, err := globalTrust.SetGrant(raw, action)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "错误:", err)
+			os.Exit(1)
+		}
+		switch action {
+		case "allow":
+			fmt.Printf("✓ 已授权域名: %s\n", domain)
+		case "deny":
+			fmt.Printf("✓ 已拒绝域名: %s\n", domain)
+		default:
+			fmt.Printf("✓ 已撤销: %s\n", domain)
+		}
+	}
+	if err := globalTrust.Save(); err != nil {
+		fmt.Fprintln(os.Stderr, "保存信任配置失败:", err)
+		os.Exit(1)
+	}
+}
+
+func cmdTrust() {
+	b, _ := json.MarshalIndent(globalTrust.Summary(), "", "  ")
+	fmt.Println(string(b))
 }
 
 // handleStatic 服务前端面板与测试页面。

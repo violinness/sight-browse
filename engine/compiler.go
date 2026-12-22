@@ -74,6 +74,9 @@ func runGoal(req GoalRequest, eng *Engine) (string, bool) {
 	fmt.Fprintf(&out, "token: %d → %d (省 %.0f%%)\n精简结果:\n%s",
 		res.Metrics.TraditionalTokens, res.Metrics.EngineTokens,
 		res.Metrics.SavedPct, res.Final.CompactJSON)
+	if res.Trust != nil && res.Trust.Status != "ok" {
+		fmt.Fprintf(&out, "\n合规状态: %s (%s) - %s", res.Trust.Status, res.Trust.Domain, res.Trust.Message)
+	}
 	if !res.Success {
 		for _, s := range res.Trace {
 			if !s.OK {

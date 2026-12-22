@@ -98,6 +98,13 @@ type Metrics struct {
 	CompactNodes       int     `json:"compact_nodes"`
 }
 
+// TrustReport 记录本次执行的合规决策与风控状态。
+type TrustReport struct {
+	Status  string `json:"status"`            // ok | blocked_by_policy | robots_disallow | challenge_detected | step_limit
+	Domain  string `json:"domain,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
 // TaskResult 是引擎一次执行的完整返回。
 type TaskResult struct {
 	TaskID  string       `json:"task_id"`
@@ -107,6 +114,7 @@ type TaskResult struct {
 	Trace   []StepResult `json:"trace"`
 	Metrics Metrics      `json:"metrics"`
 	Error   string       `json:"error,omitempty"`
+	Trust   *TrustReport `json:"trust,omitempty"`
 }
 
 // TranscriptEntry 描述传统方式下 AI 在某一轮看到的内容（用于对比面板）。

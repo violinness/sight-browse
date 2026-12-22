@@ -1,0 +1,460 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 与 GPT 浏览器 Agent 对齐的信任与合规层。
+// 核心原则：身份透明、逐站授权、尊重 robots.txt、节奏克制、遇风控即停。
+// 不提供任何反检测、指纹伪造或验证码绕过能力。
+
+const (
+	trustProduct = "SightBrowse/1.1 (+authorized-agent)"
+	trustUAFlag  = "SightBrowse"
+	defaultPace  = 600 // 动作最小间隔（毫秒）
+	minPace      = 200 // 不允许设置为更低，避免机器式高频操作
+)
+
+// DomainGrant 记录用户对某个域名的授权。
+type DomainGrant struct {
+	Scope     string `json:"scope"`      // always
+	GrantedAt string `json:"granted_at"` // RFC3339
+}
+
+// TrustConfig 持久化在 ~/.sight-browse/trust.json。
+type TrustConfig struct {
+	Version           int                   `json:"version"`
+	UserAgent         string                `json:"user_agent,omitempty"` // 留空 = 真实 Chromium UA + 诚实产品标识
+	MinStepIntervalMS int                   `json:"min_step_interval_ms"`
+	MaxStepsPerTask   int                   `json:"max_steps_per_task"`
+	Allow             map[string]DomainGrant `json:"allow"`
+	Deny              []string              `json:"deny,omitempty"`
+	SkipRobots        map[string]bool       `json:"skip_robots,omitempty"` // 仅限自有系统显式开启
+}
+
+// TrustStore 是运行时的信任策略实例。
+type TrustStore struct {
+	mu       sync.Mutex
+	config   TrustConfig
+	lastPace time.Time
+	client   *http.Client
+}
+
+var globalTrust = func() *TrustStore {
+	t, _ := LoadTrust()
+	return t
+}()
+
+func trustFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".sight-browse")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "trust.json"), nil
+}
+
+func defaultTrustConfig() TrustConfig {
+	return TrustConfig{
+		Version:           1,
+		MinStepIntervalMS: defaultPace,
+		MaxStepsPerTask:   60,
+		Allow:             map[string]DomainGrant{},
+		SkipRobots:        map[string]bool{},
+	}
+}
+
+// LoadTrust 读取用户授权配置；不存在时返回默认（逐站授权开启）。
+func LoadTrust() (*TrustStore, error) {
+	cfg := defaultTrustConfig()
+	p, err := trustFile()
+	if err == nil {
+		if b, readErr := os.ReadFile(p); readErr == nil {
+			_ = json.Unmarshal(b, &cfg)
+		}
+	}
+	if cfg.Allow == nil {
+		cfg.Allow = map[string]DomainGrant{}
+	}
+	if cfg.SkipRobots == nil {
+		cfg.SkipRobots = map[string]bool{}
+	}
+	if cfg.MinStepIntervalMS < minPace {
+		cfg.MinStepIntervalMS = defaultPace
+	}
+	if cfg.MaxStepsPerTask <= 0 {
+		cfg.MaxStepsPerTask = 60
+	}
+	return &TrustStore{
+		config: cfg,
+		client: &http.Client{Timeout: 3 * time.Second},
+	}, nil
+}
+
+// Save 写回配置，权限 0600。
+func (t *TrustStore) Save() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	p, err := trustFile()
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(t.config, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(p, b, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(p, 0600)
+}
+
+// normalizeDomain 统一域名大小写并去掉端口与首尾点。
+func normalizeDomain(host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if h, _, err := netSplitHostPort(host); err == nil && h != "" {
+		host = h
+	}
+	return strings.Trim(host, ".")
+}
+
+// netSplitHostPort 兼容带端口的 host，不把 IPv6 括号当普通字符。
+func netSplitHostPort(host string) (string, string, error) {
+	if !strings.Contains(host, ":") {
+		return host, "", nil
+	}
+	if strings.HasPrefix(host, "[") {
+		if i := strings.LastIndex(host, "]:"); i > 0 {
+			return host[1:i], host[i+2:], nil
+		}
+		return strings.Trim(host, "[]"), "", nil
+	}
+	parts := strings.Split(host, ":")
+	if len(parts) == 2 {
+		return parts[0], parts[1], nil
+	}
+	return "", "", fmt.Errorf("invalid host")
+}
+
+func isLocalDomain(domain string) bool {
+	return domain == "localhost" || domain == "127.0.0.1" || domain == "::1" ||
+		domain == "0.0.0.0" || strings.HasSuffix(domain, ".localhost")
+}
+
+// 演示映射域名，仅用于本地测试站。
+func isDemoDomain(domain string) bool {
+	return domain == "shop.example.com"
+}
+
+// SetGrant 授权或拒绝或撤销一个域名。
+func (t *TrustStore) SetGrant(domain, action string) (string, error) {
+	domain = normalizeDomain(domain)
+	if domain == "" || strings.ContainsAny(domain, "/ \t\r\n") {
+		return "", fmt.Errorf("无效域名: %q", domain)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch action {
+	case "allow":
+		t.config.Allow[domain] = DomainGrant{Scope: "always", GrantedAt: time.Now().Format(time.RFC3339)}
+		filtered := t.config.Deny[:0]
+		for _, d := range t.config.Deny {
+			if normalizeDomain(d) != domain {
+				filtered = append(filtered, d)
+			}
+		}
+		t.config.Deny = filtered
+	case "deny":
+		found := false
+		for _, d := range t.config.Deny {
+			if normalizeDomain(d) == domain {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.config.Deny = append(t.config.Deny, domain)
+		}
+		delete(t.config.Allow, domain)
+	case "remove":
+		delete(t.config.Allow, domain)
+		filtered := t.config.Deny[:0]
+		for _, d := range t.config.Deny {
+			if normalizeDomain(d) != domain {
+				filtered = append(filtered, d)
+			}
+		}
+		t.config.Deny = filtered
+	default:
+		return "", fmt.Errorf("未知操作: %s", action)
+	}
+	return domain, nil
+}
+
+// AccessDecision 是一次访问决策的结果。
+type AccessDecision struct {
+	Allowed bool   `json:"allowed"`
+	Domain  string `json:"domain"`
+	Via     string `json:"via,omitempty"`   // local / user_allow / robots
+	Reason  string `json:"reason,omitempty"`
+}
+
+// CheckAccess 按「逐站授权 → robots.txt」顺序决策是否允许访问该 URL。
+func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return AccessDecision{Allowed: false, Reason: "无效的 URL: " + rawURL}
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return AccessDecision{Allowed: false, Reason: "仅支持 http/https 协议"}
+	}
+	domain := normalizeDomain(u.Host)
+	if isLocalDomain(domain) || isDemoDomain(domain) {
+		return AccessDecision{Allowed: true, Domain: domain, Via: "local"}
+	}
+
+	t.mu.Lock()
+	denied := false
+	for _, d := range t.config.Deny {
+		if normalizeDomain(d) == domain {
+			denied = true
+			break
+		}
+	}
+	_, granted := t.config.Allow[domain]
+	skipRobots := t.config.SkipRobots[domain]
+	t.mu.Unlock()
+
+	if denied {
+		return AccessDecision{Allowed: false, Domain: domain,
+			Reason: fmt.Sprintf("域名 %s 已被拒绝。如需授权请运行: sight-browse allow %s", domain, domain)}
+	}
+	if !granted {
+		return AccessDecision{Allowed: false, Domain: domain,
+			Reason: fmt.Sprintf("未授权访问 %s（逐站授权，与 GPT 浏览器一致）。确认你有权操作后运行: sight-browse allow %s", domain, domain)}
+	}
+	if skipRobots {
+		return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow"}
+	}
+	ok, detail, err := t.robotsAllowed(u)
+	if err != nil {
+		// robots.txt 不可达不视为禁止
+		return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow"}
+	}
+	if !ok {
+		return AccessDecision{Allowed: false, Domain: domain,
+			Reason: fmt.Sprintf("robots.txt 不允许访问 %s (%s)。请遵守站点规则。", u.Path, detail)}
+	}
+	return AccessDecision{Allowed: true, Domain: domain, Via: "robots"}
+}
+
+type robotsRule struct {
+	allow bool
+	path  string
+}
+
+// robotsAllowed 解析并应用 Robots Exclusion Protocol；SightBrowse 专属组优先于 * 组。
+func (t *TrustStore) robotsAllowed(u *url.URL) (bool, string, error) {
+	robotsURL := fmt.Sprintf("%s://%s/robots.txt", u.Scheme, u.Host)
+	req, err := http.NewRequest(http.MethodGet, robotsURL, nil)
+	if err != nil {
+		return true, "", err
+	}
+	req.Header.Set("User-Agent", trustUAFlag)
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return true, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		return true, "", nil
+	}
+	if resp.StatusCode >= 400 {
+		return true, "", fmt.Errorf("robots status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return true, "", err
+	}
+	groups := parseRobots(string(body))
+	path := u.RequestURI()
+	if path == "" {
+		path = "/"
+	}
+	rules, found := groups[strings.ToLower(trustUAFlag)]
+	if !found {
+		rules = groups["*"]
+	}
+	bestLen := -1
+	allow := true
+	matched := ""
+	for _, r := range rules {
+		if strings.HasPrefix(path, r.path) && len(r.path) > bestLen {
+			bestLen = len(r.path)
+			allow = r.allow
+			matched = r.path
+		} else if strings.HasPrefix(path, r.path) && len(r.path) == bestLen && r.allow {
+			allow = true
+			matched = r.path
+		}
+	}
+	return allow, matched, nil
+}
+
+func parseRobots(text string) map[string][]robotsRule {
+	groups := map[string][]robotsRule{}
+	current := []string{"*"}
+	started := false
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if i := strings.Index(line, "#"); i >= 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		if line == "" {
+			continue
+		}
+		colon := strings.IndexByte(line, ':')
+		if colon < 0 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(line[:colon]))
+		val := strings.TrimSpace(line[colon+1:])
+		switch key {
+		case "user-agent":
+			if !started {
+				started = true
+				current = []string{}
+			}
+			current = append(current, strings.ToLower(val))
+		case "disallow":
+			if val == "" {
+				continue
+			}
+			for _, agent := range current {
+				groups[agent] = append(groups[agent], robotsRule{allow: false, path: val})
+			}
+		case "allow":
+			if val == "" {
+				continue
+			}
+			for _, agent := range current {
+				groups[agent] = append(groups[agent], robotsRule{allow: true, path: val})
+			}
+		default:
+			// sitemap / crawl-delay 等忽略
+		}
+	}
+	return groups
+}
+
+// UserAgent 返回诚实标识后的 UA；不伪造平台或浏览器版本。
+func (t *TrustStore) UserAgent(realUA string) string {
+	t.mu.Lock()
+	custom := t.config.UserAgent
+	t.mu.Unlock()
+	if custom != "" {
+		return custom
+	}
+	if realUA == "" {
+		return trustProduct
+	}
+	if strings.Contains(realUA, trustUAFlag) {
+		return realUA
+	}
+	return strings.TrimSpace(realUA) + " " + trustProduct
+}
+
+// WaitPace 对真实浏览器动作做节奏闸门；单站严格串行，避免机器式高频点击。
+func (t *TrustStore) WaitPace() {
+	t.mu.Lock()
+	interval := time.Duration(t.config.MinStepIntervalMS) * time.Millisecond
+	wait := interval - time.Since(t.lastPace)
+	if wait > 0 {
+		t.lastPace = t.lastPace.Add(interval)
+	} else {
+		t.lastPace = time.Now()
+	}
+	t.mu.Unlock()
+	if wait > 0 {
+		time.Sleep(wait)
+	}
+}
+
+// MaxSteps 返回单任务步数上限。
+func (t *TrustStore) MaxSteps() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.config.MaxStepsPerTask
+}
+
+// DetectChallenge 识别验证码 / 风控挑战页；命中即停，绝不尝试绕过。
+func DetectChallenge(title, body string, status int) string {
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		return fmt.Sprintf("站点返回 HTTP %d（风控拦截）", status)
+	}
+	hay := strings.ToLower(title + " " + body)
+	strong := []string{
+		"just a moment",
+		"attention required",
+		"verify you are human",
+		"checking your browser",
+		"access denied",
+		"robot check",
+		"人机验证",
+		"安全验证",
+		"请完成验证码",
+		"请输入验证码",
+		"滑动验证",
+	}
+	for _, s := range strong {
+		if strings.Contains(hay, s) {
+			return "检测到人机验证/风控挑战页: " + s
+		}
+	}
+	return ""
+}
+
+// TrustSummary 供 trust 命令与 MCP 只读工具输出。
+type TrustSummary struct {
+	Policy            string   `json:"policy"`
+	UserAgent         string   `json:"user_agent"`
+	MinStepIntervalMS int      `json:"min_step_interval_ms"`
+	MaxStepsPerTask   int      `json:"max_steps_per_task"`
+	AllowedDomains    []string `json:"allowed_domains"`
+	DeniedDomains     []string `json:"denied_domains"`
+	Note              string   `json:"note"`
+}
+
+func (t *TrustStore) Summary() TrustSummary {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	allowed := make([]string, 0, len(t.config.Allow))
+	for d := range t.config.Allow {
+		allowed = append(allowed, d)
+	}
+	ua := t.config.UserAgent
+	if ua == "" {
+		ua = "(真实 Chromium UA + " + trustProduct + ")"
+	}
+	return TrustSummary{
+		Policy:            "逐站授权 + robots.txt + 动作限速 + 风控即停",
+		UserAgent:         ua,
+		MinStepIntervalMS: t.config.MinStepIntervalMS,
+		MaxStepsPerTask:   t.config.MaxStepsPerTask,
+		AllowedDomains:    allowed,
+		DeniedDomains:     t.config.Deny,
+		Note:              "不提供反检测、指纹伪造或验证码绕过；本地与演示域名默认允许",
+	}
+}
