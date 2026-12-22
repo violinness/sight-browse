@@ -1,45 +1,62 @@
-# sight-browse 安装与环境配置
+# sight-browse installation and setup
 
-当 `sight-browse agent find` 提示找不到命令或返回 `ok: false` 时，说明本机未安装 sight-browse 软件。引导用户完成以下安装。
+Use this file when `sight-browse agent find` reports the command is missing or returns
+`ok: false`. Guide the user through installing the app.
 
-**不需要 Python / Node 等代码环境**：Skill 的所有命令都是 `sight-browse` 原生二进制子命令（`sight-browse agent ...`），安装软件即可使用。
+**No Python / Node / Go is required.** Every Skill command is a native subcommand of the
+single `sight-browse` binary (`sight-browse agent ...`). Installing the app is enough.
 
-## 安装软件（一次性）
+## Install (one time)
 
-1. 下载对应平台的安装包/二进制（GitHub Releases）：
-   - macOS：`sight-browse-1.4.4-mac.pkg`（通用版，支持 Apple 芯片与 Intel；自动装到 /Applications 并写 /usr/local/bin）
-   - Windows：`sight-browse-1.4.4-setup.exe`（原生安装器）
-   - Linux：`sight-browse-1.4.4-linux`（裸二进制）
+Download the platform package from GitHub Releases:
 
-2. macOS 一句安装（推荐，不自动打开）：
-   ```bash
-   curl -L -o /tmp/sight-browse-1.4.4-mac.pkg https://github.com/violinness/sight-browse/releases/download/v1.4.4/sight-browse-1.4.4-mac.pkg && sudo installer -pkg /tmp/sight-browse-1.4.4-mac.pkg -target /
-   ```
+- macOS: `sight-browse-1.4.5-mac.pkg` (universal — Apple silicon + Intel; installs to
+  `/Applications` and `/usr/local/bin`)
+- Windows: `sight-browse-1.4.5-setup.exe` (native installer)
+- Linux: `sight-browse-1.4.5-linux` (single binary)
 
-3. 首次初始化（下载浏览器运行时，约 150–300MB；安装器与首次打开应用会自动执行）：
-   ```bash
-   sight-browse init
-   ```
+### macOS one-line install (recommended)
 
-4. 验证：
-   ```bash
-   sight-browse version
-   sight-browse agent find
-   ```
-   应输出 `sight-browse 1.4.4 ...` 与 `{"ok": true, "binary": "..."}`。
+```bash
+curl -L -o /tmp/sight-browse-1.4.5-mac.pkg https://github.com/violinness/sight-browse/releases/download/v1.4.5/sight-browse-1.4.5-mac.pkg && sudo installer -pkg /tmp/sight-browse-1.4.5-mac.pkg -target /
+```
 
-## 二进制位置
+Then launch the app once (or run `sight-browse install`) to write the CLI, register MCP
+clients and prepare the browser runtime.
 
-- macOS：`/usr/local/bin/sight-browse`（应用在 `/Applications/Sight Browse.app`）
-- Windows：`%LOCALAPPDATA%\Programs\sight-browse\sight-browse.exe`（已在 PATH 中）
-- Linux：放在 PATH 中，如 `~/.local/bin/sight-browse`
+### First-run runtime
 
-若命令不在 PATH，可直接使用绝对路径调用 `agent` 子命令，或把所在目录加入 PATH。
+The browser runtime (Playwright driver + Chromium, ~300–500 MB) is downloaded on first
+launch / `sight-browse init`; an automatic mirror fallback is used if the official
+CDN fails. After that it runs offline. If Chromium is unavailable but Microsoft Edge is
+installed, the engine automatically falls back to Edge.
 
-## 常见问题
+## Verify
 
-- **首次启动下载失败**：检查网络；官方 CDN 失败会自动切国内镜像，可稍后运行 `sight-browse init` 重试。
-- **macOS 提示"无法打开，来自未知开发者"**：用安装包方式安装会被系统正常放行；裸二进制需 `chmod +x` 或右键打开。
-- **Windows PowerShell 无法识别命令**：确认安装目录已加入 PATH，重开终端。
-- **浏览器窗口始终可见**：本引擎始终以有头模式运行，无无头模式。任务完成后窗口保持打开，方便查看结果。
-- **不需要 Python**：请使用 `sight-browse agent <命令>`，不要依赖 `scripts/sight.py`（仅为旧版兼容保留）。
+```bash
+sight-browse version
+sight-browse agent find
+```
+
+Expected: `sight-browse 1.4.5 ...` and `{"ok": true, "binary": "..."}`.
+
+## Binary locations
+
+- macOS: `/usr/local/bin/sight-browse` (app in `/Applications/Sight Browse.app`);
+  `sight-browse install` also writes `~/.local/bin/sight-browse` (where MCP configs point).
+- Windows: `%LOCALAPPDATA%\Programs\sight-browse\sight-browse.exe` (already added to PATH).
+- Linux: put the binary on your PATH, e.g. `~/.local/bin/sight-browse`.
+
+If the command is not on PATH, call the absolute path with the `agent` subcommand, or
+add its directory to PATH.
+
+## Troubleshooting
+
+- **First-run download fails**: check connectivity; the engine retries with domestic
+  mirrors. Run `sight-browse init` later, or set `BF_BROWSER=edge` to use system Edge.
+- **macOS "unknown developer" warning**: the package is unsigned; install via the
+  one-line `curl` + `installer` command above (or right-click → Open).
+- **Windows PowerShell cannot find the command**: reopen the terminal after install so
+  the updated user PATH takes effect.
+- **The browser is always visible**: there is no headless mode; after a task finishes
+  the window stays open so the user can inspect it.

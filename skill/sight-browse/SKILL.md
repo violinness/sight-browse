@@ -1,163 +1,174 @@
 ---
 name: sight-browse
-description: 使用本地 sight-browse 浏览器执行引擎完成网页自动化任务。当需要在浏览器中打开网页、搜索、填写表单、点击按钮、抓取页面信息、登录站点、或执行任何多步骤网页操作时使用本技能。只需用一句自然语言描述目标，引擎会自动翻译成步骤并批量执行、只回传精简结果，显著降低 token 消耗。也支持手动提交 steps 处理复杂任务。需要本机已安装 sight-browse 软件。
+description: Drive a real visible browser on the local machine with the sight-browse engine (branded Chromium by default, optional system Microsoft Edge). Use it to open pages, search, fill forms, click, upload/download, log in, compare tabs, and extract page data via compact snapshots instead of dumping raw DOM — much lower token cost. Works through the native `sight-browse` binary or MCP; no Python/Node required.
 agent_created: true
 ---
 
-# sight-browse 浏览器执行引擎
+# sight-browse Browser Engine
 
-## 概述
+## What it is
 
-sight-browse 是一个本地浏览器执行引擎。AI 一次提交多步骤任务（JSON），引擎用真实 Chromium 批量执行，只回传精简结果。用于替代"AI 一步步点击浏览器 + 每步读完整 DOM"的低效方式。
+`sight-browse` is a local, headed browser execution engine. An Agent submits either a
+one-sentence goal or a multi-step JSON task; the engine runs it in a visible browser
+window and returns only a compact result. The user can watch every action.
 
-**前提**：本机已安装 sight-browse 软件（安装包会自动完成初始化并下载浏览器运行时）。**所有命令都是 `sight-browse` 原生二进制子命令，不需要本机有 Python / Node 等代码环境**；若未安装，引导用户先安装（见 `references/setup.md`）。桌面双击「Sight Browse」即可像普通浏览器一样手动打开可见窗口；Agent 调用时会使用同一个窗口，用户全程可见。
+**Prerequisite:** the `sight-browse` app is installed and initialized. All commands below
+are native subcommands of the single binary — **no Python, Node, Go or external browser is
+required on the machine**. If `sight-browse` is not found, read
+`references/setup.md` and guide the user through installation.
 
-## 何时使用
-
-- 打开网页、搜索、浏览结果
-- 填写并提交表单、点击按钮/链接
-- 抓取页面上的文字、价格、列表等信息
-- 需要登录的站点操作（配合登录态 profile）
-- 任何需要 2 步以上浏览器操作的任务
-
-## 快速开始
-
-### 第一步：确认软件可用
+## Quick start
 
 ```bash
+# 1. Check the engine is available
 sight-browse agent find
+# => {"ok": true, "binary": "/path/to/sight-browse"}
+
+# 2. Easiest path: one-sentence goal (recommended, cheapest)
+sight-browse agent goal 'search MacBook and list prices' [session]
+
+# 3. Or submit explicit steps
+sight-browse agent run '{"task":"search","steps":[...]}'
+
+# 4. Or run a task from a JSON file
+sight-browse agent run-file task.json
 ```
 
-返回 `{"ok": true, "binary": "..."}` 即可用。若提示找不到命令或 `ok: false`，说明未安装软件，参考 `references/setup.md`（Windows 可运行 `%LOCALAPPDATA%\Programs\sight-browse\sight-browse.exe agent find`）。
+All commands print JSON to stdout. `goal` / `run` return
+`{"ok": true|false, "text": "..."}`; `text` contains the execution summary and the
+compact page structure. Use the same `session_id` across calls to keep page state,
+tabs and login sessions.
 
-### 第二步：执行任务
+## Choosing a command
 
-**优先用 `goal`——只说一句目标，引擎自动翻译成步骤（最省 token）**：
+1. **`goal` first** — if the task can be stated in one sentence (search, open a result,
+   extract info, log in, open a URL). The engine compiles it locally and reuses
+   successful recipes (compilation tokens become 0 on repeated goals).
+2. **`run` / `run-file`** — when you need precise control over steps, or `goal` compiled
+   differently from what you expected.
+3. **Single-step commands** (`navigate` / `snapshot` / `click` / `input`) — only when
+   the next action depends on what the page actually shows.
 
-```bash
-sight-browse agent goal '搜索 MacBook 并列出价格' [session]
-```
-
-引擎会识别意图、自动拆解成 navigate/input/click 等步骤、执行并返回精简结果。返回的 `text` 里 `引擎拆解` 字段说明了它把目标翻译成了什么。支持的意图：搜索（含"列出价格/提取"）、打开详情、登录（"用户名 X 密码 Y"）、提取信息、打开 URL。相同目标第二次会命中操作记忆（编译 token 为 0）。
-
-**复杂/特殊任务用 `run` 手写 steps**（goal 无法覆盖时）：
-
-```bash
-sight-browse agent run '{"task":"搜索商品","steps":[...]}'
-```
-
-两者输出都是 JSON：`{"ok": true/false, "text": "..."}`，`text` 含执行结果和精简页面结构。
-
-**选择原则**：能用一句话说清的目标就用 `goal`；需要精确控制每个动作、或 goal 拆解不符合预期时，用 `run` 或下面的单步命令。
-
-## 任务 JSON 格式
+## Task JSON format
 
 ```json
 {
-  "task": "任务名称",
-  "session_id": "可选，跨调用保持页面与登录态",
+  "task": "short name",
+  "session_id": "optional, keeps state across calls",
   "steps": [
     {"action": "navigate", "url": "https://example.com"},
-    {"action": "input", "target": "搜索框", "value": "关键词"},
-    {"action": "click", "target": "搜索按钮"},
-    {"action": "wait", "target": "搜索结果"}
+    {"action": "input", "target": "Search box", "value": "keyword"},
+    {"action": "click", "target": "Search button"},
+    {"action": "wait", "target": "Search results"}
   ]
 }
 ```
 
-**action 取值**：
-- `navigate`：打开 URL（用 `url`）
-- `input`：向输入框填值（用 `target` + `value`）
-- `click`：点击按钮/链接（用 `target`）
-- `wait`：等待某元素出现（用 `target`）
-- `scroll`：滚动页面
-- `extract`：提取当前页面结构
+Actions: `navigate` (`url`), `input` (`target` + `value`), `click` (`target`),
+`wait` (`target`), `scroll`, `extract`, plus tab/file actions (`tabs`, `tabs_read`,
+`tab_open`, `tab_select`, `tab_close`, `tab_group`, `download`, `upload`).
 
-**target 用语义名称**，不要用 CSS 选择器或 XPath。优先用元素可见文字、placeholder、aria-label。例如 `"搜索框"`、`"登录"`、`"加入购物车"`。语义定位失败时引擎会自动换策略（精确名称→placeholder→名称→文本→模糊）。
+**`target` is a semantic name, not a CSS selector or XPath.** Use the visible label,
+placeholder or aria-label, in the same language as the page UI (e.g. `"Search"`,
+`"Sign in"`, `"Add to cart"`). If exact-name lookup fails the engine automatically
+retries placeholder → accessible name → visible text → fuzzy match.
 
-## 单步操作（交互式场景）
-
-当任务需要依据页面内容逐步决策时，用这些命令（配合 `session_id` 保持状态）：
+## Single-step workflow (interactive)
 
 ```bash
-sight-browse agent navigate <url> [session]      # 打开页面，返回精简结构
-sight-browse agent snapshot [session]            # 当前页面精简结构
-sight-browse agent snapshot [session] --delta    # 增量快照：只返回相对上次的新增/变化/移除（最省 token）
-sight-browse agent screenshot [输出路径] [--full] [--selector CSS]  # 内置页面截图（不依赖桌面截屏/窗口是否在前台）
-sight-browse agent click <语义目标> [session]     # 点击
-sight-browse agent input <目标> <值> [session]    # 输入
-sight-browse agent login-status                  # 查询登录态
-sight-browse agent trust-status                  # 查询信任与合规策略（只读）
+sight-browse agent navigate <url> [session]           # open page, return compact structure
+sight-browse agent snapshot [session]                 # compact structure of current page
+sight-browse agent snapshot [session] --delta         # only added/changed/removed elements
+sight-browse agent click <semantic target> [session]
+sight-browse agent input <target> <value> [session]
+sight-browse agent screenshot [path] [--full] [--selector CSS] [--format png|jpeg]
+sight-browse agent login-status
+sight-browse agent trust-status
 ```
 
-## 多标签页与跨页汇总（对标 ChatGPT @chrome）
+Typical loop: `navigate` → read compact structure → decide → `click` / `input` →
+`snapshot --delta` to confirm. Prefer `--delta` for repeated observations of the
+same page.
+
+## Tabs, downloads and uploads
 
 ```bash
-sight-browse agent tabs                          # 列出当前所有标签页
-sight-browse agent tabs-read                     # 一次读取所有标签页的精简内容与文本，直接汇总对比
-sight-browse agent tab-open <url>                # 新开标签页（同样受逐站授权与 robots 保护）
-sight-browse agent tab-select <index>            # 切换标签页
-sight-browse agent tab-close <index>             # 关闭标签页
-sight-browse agent tab-group <组名>              # 按名称给当前标签做逻辑分组
-sight-browse agent download <按钮名> [目录]       # 触发下载并保存到本机（默认 ~/Downloads）
-sight-browse agent upload <输入框名> <本地文件> [selector]  # 上传；多个上传框时用 CSS selector 精确定位
+sight-browse agent tabs                        # list all tabs
+sight-browse agent tabs-read                   # read all tabs at once (best for comparison)
+sight-browse agent tab-open <url>
+sight-browse agent tab-select <index>
+sight-browse agent tab-close <index>
+sight-browse agent tab-group <name>
+sight-browse agent download <button name> [dir]
+sight-browse agent upload <input name> <local file> [selector]
 ```
 
-跨多个标签页比价、对比资料时，优先一次 `tabs-read`，不要逐页 `navigate` + `snapshot`。
+For comparing information across multiple pages, prefer one `tabs-read` over repeated
+`navigate` + `snapshot`.
 
-## 敏感操作人工审批
+## Seeing the page (built-in screenshots)
 
-点击「提交订单 / 付款 / 立即购买 / 发送消息 / 删除 / submit / checkout」等敏感按钮时，引擎会**自动暂停**并在可见浏览器窗口弹出审批页，同时可通过 `sight-browse approve [once|always]` / `sight-browse reject` 在终端决策。
+Use the engine's own screenshot instead of OS/desktop capture — it renders directly
+from the browser core, works when the window is minimized/occluded/behind other windows,
+and launches the browser automatically if needed.
 
-- Agent 调用会阻塞直到用户决策或超时（默认 120 秒），超时自动拒绝。
-- 把审批状态转达给用户，请他本人在可见窗口或终端确认；**不要自行绕过或代用户批准**。
-- 用户选择「始终允许」后，仅对该域名的同一敏感词长期生效，可在 `~/.sight-browse/trust.json` 撤销。
+- MCP: `browse_screenshot` (optional `full_page`, `selector`, `format`, `quality`, `path`)
+- CLI: `sight-browse agent screenshot [path] [--full] [--selector CSS]` (prints path and dimensions)
 
-## 信任与合规（与 GPT 浏览器 Agent 对齐）
+## Sensitive-action approval
 
-软件默认启用**逐站授权 + robots.txt 预检 + 动作限速 + 风控即停**，与 GPT 的授权 Agent 走同一条合规路径：
+Clicking sensitive buttons (submit order / pay / buy now / send message / delete /
+submit / checkout) **pauses automatically** and shows an approval page in the visible
+browser window. The user can decide there or via:
 
-- 访问未授权的第三方域名会被拒绝，返回提示 `sight-browse allow <域名>`。**请把该提示转达给用户，由用户本人执行授权；Agent 不得自行给自己放权。**
-- UA 使用真实 Chromium 标识并附加 `SightBrowse/1.1 (+authorized-agent)`，不伪装、不反检测。
-- 遇到验证码 / 403 / 429 / 人机验证挑战页时立即停止，把可见浏览器窗口交还用户人工处理。**绝不尝试绕过或自动过验证码。**
-- 可用 `sight-browse agent trust-status` 查看当前已授权域名与策略。
+```bash
+sight-browse approve [once|always]
+sight-browse reject
+```
 
-流程：先 `navigate` 看精简结构 → 据此决定下一步 → `input`/`click` → 再 `snapshot` 确认。
+- The Agent call blocks until the user decides or the timeout expires (default 120 s,
+  then rejected).
+- Relay the approval request to the user; **never approve on the user's behalf or try
+  to bypass it**. "Always" applies only to that domain + action keyword.
 
-## 看到页面真实长相（内置截图）
+## Trust and compliance
 
-需要确认布局、弹窗、图表、验证码或 DOM 定位失败时，用软件内置截图，**不要调用桌面截屏**（浏览器窗口被最小化/遮挡/在后台时桌面截屏拿不到，而内置截图直接由浏览器内核渲染，不受影响；浏览器没打开时也会自动拉起窗口）：
+The engine enforces per-domain authorization, robots.txt pre-checks, rate limiting, and
+stops on anti-bot challenges:
 
-- MCP 工具：`browse_screenshot`（返回图片内容块，可直接由多模态模型查看）；可选参数 `full_page`、`selector`、`format`（png/jpeg）、`quality`、`path`（同时保存到本地）。
-- 命令：`sight-browse agent screenshot [输出路径] [--full] [--selector CSS]`，会保存图片并返回文件路径与尺寸。
-- 连续观察页面时优先 `snapshot --delta`，只拿变化部分，进一步省 token。
+- Accessing an unauthorized domain is refused with a hint `sight-browse allow <domain>`.
+  **Tell the user and let them grant it; do not grant it yourself.**
+- The User-Agent is a truthful Chromium/Edge UA plus `SightBrowse/...`; no stealth or
+  fingerprint spoofing.
+- On CAPTCHA / 403 / 429 / challenge pages, stop and hand the visible window to the
+  user. **Never try to bypass or auto-solve CAPTCHAs.**
 
-## 需要登录的站点
+## Logged-in sites
 
-1. 让用户手动登录一次：`sight-browse login <url> <profile名>`（弹出有头浏览器）
-2. 之后所有调用设置环境变量 `BF_PROFILE=<profile名>`，自动带登录态
-3. 调用 `sight-browse agent login-status` 确认登录态已加载
+1. Ask the user to log in once: `sight-browse login <url> <profile>` (opens a headed window).
+2. Prefix later commands with `BF_PROFILE=<profile>`.
+3. Check with `sight-browse agent login-status`.
 
-## 返回结果解读
+## Reading results
 
-`run` / `navigate` 等返回的 `text` 中：
-- `成功: true/false` — 任务是否全部完成
-- `交互轮次: N → 1` — 批量执行节省的交互次数
-- `Token: A → B (省 X%)` — token 节省
-- `最终页面: <url>` — 当前页面地址
-- `精简结果: {...}` — 只含交互元素的页面结构（JSON），据此提取信息或决定下一步
+The `text` field of `run` / `goal` / `navigate` contains Chinese labels from the engine:
 
-若失败，`text` 会含 `失败步骤: <action> <target> - <原因>`，据此调整任务或告知用户。
+- `成功: true|false` — whether all steps succeeded
+- `交互轮次: N → 1` / `Token: A → B (省 X%)` — efficiency summary
+- `最终页面: <url>` — final page URL
+- `精简结果: {...}` — compact structure with only interactive/semantic elements
+  (short keys `i/r/n/p/t`: id, role, name, placeholder, text)
 
-## 定位失败的处理
+On failure, `text` includes `失败步骤: <action> <target> - <reason>`; adjust the task
+or inspect the page. If a target cannot be located:
 
-1. 检查 `target` 是否用了语义名称（而非选择器）
-2. 用 `sight-browse agent snapshot` 看当前页面实际有哪些元素，改用真实存在的名称
-3. 确认页面是否已加载完成（必要时加 `wait` 步骤）
-4. 页面结构可能变化，重新观察后再操作
+1. Make sure `target` is semantic text, not a selector.
+2. Run `sight-browse agent snapshot` to see the real element names on the page.
+3. Wait for load if needed (`wait` step or retry).
+4. Re-observe and retry with the new names.
 
-## 资源
+## Resources
 
-- `sight-browse agent <命令>` — 原生桥接命令（推荐，零代码环境依赖）；`scripts/sight.py` 仅为旧版兼容保留，已不再需要。
-- `references/setup.md` — 软件安装与环境配置说明（未检测到软件时读取）。
-- `references/examples.md` — 更多任务示例（登录、表单、抓取）。
+- `sight-browse agent <command>` — all browser operations (native binary, recommended).
+- `references/setup.md` — installation and troubleshooting when the binary is missing.
+- `references/examples.md` — more task examples (search, forms, login, multi-step).

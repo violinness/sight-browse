@@ -8,7 +8,7 @@ DIST="$ROOT/dist"
 PKG="$ROOT/packaging"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-VERSION="1.4.4"
+VERSION="1.4.5"
 
 echo "== 1/5 同步 Skill 资源、运行测试、编译发布二进制 =="
 cp "$ROOT/skill/sight-browse/SKILL.md" "$ENGINE/skillassets/"
