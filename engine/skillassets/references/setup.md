@@ -5,7 +5,7 @@
 ## 安装软件（一次性）
 
 1. 下载对应平台的安装包/二进制（GitHub Releases）：
-   - macOS：`sight-browse-1.2.2-mac.dmg`（通用版，支持 Apple 芯片与 Intel）
+   - macOS：`sight-browse-1.2.2-mac.pkg`（自动装到 /Applications 并写 /usr/local/bin）或 `sight-browse-1.2.2-mac.dmg`（通用版，支持 Apple 芯片与 Intel）
    - Windows：`sight-browse-1.2.2-setup.exe`（原生安装器）
    - Linux：`sight-browse-1.2.2-linux`（裸二进制）
 

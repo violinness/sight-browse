@@ -51,10 +51,10 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.2.2-mac.dmg` (macOS) or `sight-browse-1.2.2-setup.exe` (Windows) | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
+| **Installer** (pick one) | `sight-browse-1.2.2-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`), `sight-browse-1.2.2-mac.dmg` (macOS drag-to-Applications) or `sight-browse-1.2.2-setup.exe` (Windows) | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
 | **One Skill** | `sight-browse-1.2.2-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
-1. Install the package (macOS: drag `.app` to Applications; Windows: run `.exe`). First launch downloads Chromium (~300 MB, with automatic mirror fallback).
+1. Install the package (macOS: run `.pkg` for an automatic install to Applications + `/usr/local/bin`, or drag `.app` from `.dmg` to Applications; Windows: run `.exe`). First launch downloads Chromium (~300 MB, with automatic mirror fallback).
 2. Give `sight-browse-1.2.2-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
 3. Double-click **Sight Browse** to open a normal Chromium window with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 

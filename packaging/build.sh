@@ -29,7 +29,7 @@ echo "== 2/5 打包独立 Skill（交给 Agent 的那一份） =="
 cp "$ROOT/skill/dist/sight-browse.zip" "$DIST/sight-browse-$VERSION-skill.zip"
 
 if [[ "$(uname)" == "Darwin" ]]; then
-  echo "== 3/5 构建 macOS 通用二进制、.app、.dmg =="
+  echo "== 3/5 构建 macOS 通用二进制、.app、.dmg、.pkg =="
   lipo -create -output "$TMP/sight-browse-universal" "$TMP/sight-browse-mac-arm64" "$TMP/sight-browse-mac-intel"
   APP="$TMP/Sight Browse.app"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web"
@@ -62,8 +62,23 @@ Sight Browse $VERSION · 安装说明
 EOF
   hdiutil create -volname "Sight Browse" -srcfolder "$STAGE" -ov -format UDZO \
     "$DIST/sight-browse-$VERSION-mac.dmg"
+
+  PAYLOAD="$TMP/pkgroot"
+  mkdir -p "$PAYLOAD/Applications"
+  cp -R "$APP" "$PAYLOAD/Applications/"
+  SCRIPTS="$TMP/scripts"
+  mkdir -p "$SCRIPTS"
+  cat > "$SCRIPTS/postinstall" <<EOF
+#!/bin/bash
+cp "/Applications/Sight Browse.app/Contents/MacOS/sight-browse" /usr/local/bin/sight-browse
+chmod 755 /usr/local/bin/sight-browse
+exit 0
+EOF
+  chmod 755 "$SCRIPTS/postinstall"
+  pkgbuild --root "$PAYLOAD" --identifier com.sight-browse.pkg --version "$VERSION" \
+    --scripts "$SCRIPTS" "$DIST/sight-browse-$VERSION-mac.pkg"
 else
-  echo "== 3/5 非 macOS，跳过 .app / .dmg =="
+  echo "== 3/5 非 macOS，跳过 .app / .dmg / .pkg =="
 fi
 
 echo "== 4/5 构建 Windows 原生安装器 =="
@@ -75,7 +90,7 @@ fi
 
 echo "== 5/5 生成校验清单并列出产物 =="
 (cd "$DIST" && shasum -a 256 \
-  "sight-browse-$VERSION-mac.dmg" \
+  "sight-browse-$VERSION-mac.dmg" "sight-browse-$VERSION-mac.pkg" \
   "sight-browse-$VERSION-setup.exe" "sight-browse-$VERSION-skill.zip" \
   "sight-browse-$VERSION-linux" > SHA256SUMS.txt)
 ls -lh "$DIST"

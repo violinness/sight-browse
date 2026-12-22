@@ -26,7 +26,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `dist/sight-browse-1.2.2-mac.dmg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；Windows 原生向导） |
+| `dist/sight-browse-1.2.2-mac.pkg` / `-mac.dmg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；`.pkg` 自动装到 `/Applications` 并写 `/usr/local/bin`，`.dmg` 拖拽安装；Windows 原生向导） |
 | `dist/sight-browse-1.2.2-skill.zip` | 独立 Skill 包，解压后交给你的 Agent |
 | `dist/sight-browse-1.2.2-linux` | Linux 裸二进制（无 Linux 安装器，直接 `chmod +x` 后运行 `install`） |
 
@@ -46,7 +46,7 @@
 
 | 平台 | 文件 |
 |---|---|
-| Mac（Apple 芯片 / Intel） | 用 `sight-browse-1.2.2-mac.dmg`（通用版 `.app`） |
+| Mac（Apple 芯片 / Intel） | 用 `sight-browse-1.2.2-mac.pkg`（自动装到 `/Applications` 并写 `/usr/local/bin`）或 `sight-browse-1.2.2-mac.dmg`（通用版 `.app`） |
 | Windows | 用 `sight-browse-1.2.2-setup.exe` 安装器 |
 | Linux | `sight-browse-1.2.2-linux` |
 
