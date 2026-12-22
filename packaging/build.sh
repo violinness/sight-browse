@@ -91,5 +91,5 @@ echo "== 5/5 生成校验清单并列出产物 =="
   sight-browse-1.1.0-mac.dmg sight-browse-1.1.0-mac.pkg \
   sight-browse-1.1.0-setup.exe sight-browse-skill.zip \
   sight-browse-linux sight-browse-mac-arm64 sight-browse-mac-intel \
-  sight-browse-windows.exe > SHA256SUMS.txt)
+  sight-browse-windows.exe install-mac.sh install-windows.ps1 > SHA256SUMS.txt)
 ls -lh "$DIST"
