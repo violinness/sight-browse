@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="./logo.jpg"><img src="./logo.jpg" width="180" alt="Sight Browse" /></a>
+</p>
+
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
 
 一个**单文件**浏览器执行引擎：AI 只需用一句话描述目标，引擎自动翻译成步骤、用真实 Chromium 批量执行，只回传精简结果。完全本地运行，**不依赖任何 API key 或外部服务**。
