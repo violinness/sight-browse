@@ -68,6 +68,10 @@ func (e *Engine) Execute(task Task) TaskResult {
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
 
+	// 任务执行期间开启文档导航守卫（覆盖链接点击/重定向/弹窗），执行结束后恢复。
+	agentNavigationActive.Store(true)
+	defer agentNavigationActive.Store(false)
+
 	opts := task.Options
 	driver := e.driver
 	sid := task.SessionID

@@ -18,12 +18,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.3">★ Public Release v1.2.3 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.3.0">★ Public Release v1.3.0 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
 
-A **single-binary** browser execution engine. An Agent states a goal in one sentence; the engine compiles it into steps, runs them in a real visible Chromium window, and returns only a compact result. Runs entirely on your machine — **no API keys, no external services, no cloud**.
+A **single-binary** browser execution engine. An Agent states a goal in one sentence; the engine compiles it into steps, runs them in a real visible Edge window (Microsoft Edge engine; falls back to Chromium when Edge is absent), and returns only a compact result. Runs entirely on your machine — **no API keys, no external services, no cloud**.
 
 - **One installer + one Skill.** Install the desktop app, hand the Skill to any Agent, and it can drive the same visible window you use manually.
 - **Works with every Agent.** MCP, Skill script, CLI and REST all talk to the same engine — not locked to one vendor's browser extension.
@@ -51,17 +51,17 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.2.3-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.2.3-setup.exe` (Windows) | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
-| **One Skill** | `sight-browse-1.2.3-skill.zip` | Unzip and give to your Agent so it can call the local browser |
+| **Installer** (pick one) | `sight-browse-1.3.0-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.3.0-setup.exe` (Windows) | Installs the app, CLI and MCP registration; uses Microsoft Edge as the default engine and falls back to Chromium when Edge is not installed |
+| **One Skill** | `sight-browse-1.3.0-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
-1. Install the package (macOS: run `.pkg` for an automatic install to `/Applications` + `/usr/local/bin`; Windows: run `.exe`). First launch downloads Chromium (~300 MB, with automatic mirror fallback).
-2. Give `sight-browse-1.2.3-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
-3. Double-click **Sight Browse** to open a normal Chromium window with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
+1. Install the package (macOS: run `.pkg` for an automatic install to `/Applications` + `/usr/local/bin`; Windows: run `.exe`). If Microsoft Edge is installed, it is used as the browser engine with Edge's own localized new tab page; otherwise the Chromium runtime (~300 MB, with automatic mirror fallback) is downloaded on first launch.
+2. Give `sight-browse-1.3.0-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
+3. Double-click **Sight Browse** to open a normal Edge window (Microsoft Edge engine, Chromium fallback) with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 
 > macOS ad-hoc builds are not notarized: if prompted "developer cannot be verified", right-click → **Open**.
 > You can also export the exact bundled Skill anytime with `sight-browse skill [directory]`.
 
-**Linux:** grab `sight-browse-1.2.3-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
+**Linux:** grab `sight-browse-1.3.0-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
 
 ---
 
@@ -69,7 +69,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 ### A. Skill (simplest)
 
-Install `sight-browse-1.2.3-skill.zip` into the Agent's skills directory, then:
+Install `sight-browse-1.3.0-skill.zip` into the Agent's skills directory, then:
 
 ```bash
 python3 scripts/sight.py goal "Search for MacBook and list prices"
@@ -192,11 +192,11 @@ sight-browse mcp                MCP server (stdio)
 sight-browse version            Print version
 ```
 
-**No custom start page, dashboard or demo site is bundled** — the browser opens the Chromium built-in blank page. Only the approval page remains for sensitive actions.
+**No custom start page, dashboard or demo site is bundled** — with Microsoft Edge the browser opens Edge's own default new tab page (localized automatically: Bing/MSN in China, regional MSN abroad); the Chromium fallback opens Chromium's built-in new tab page. Only the approval page remains for sensitive actions.
 
 **Security by default.** The REST server binds `127.0.0.1` only, requires a per-install random local token on every `/api` call, and disables wildcard CORS. Arbitrary-JS evaluation is off unless you explicitly opt in. Navigation is checked at the request layer (covers redirects, link clicks and new tabs), not just at the initial URL. Credentials are redacted from every response and never persisted.
 
-**The browser is always headed** — you see the real window open, click and type, and it stays open after a task finishes. No headless mode. Only one resident instance is allowed: launching `desktop`/`serve` twice reuses the existing window instead of opening another or grabbing a port. The page viewport follows the real window size, and on macOS the Dock icon is the project icon (not Chrome's). The port is configurable via `sight-browse port <n>` or `~/.sight-browse/config.json` (default 18764, deliberately avoiding 8080); `BF_PORT` overrides temporarily. Common env vars: `BF_PORT`, `BF_PROFILE`, `BF_BROWSER`.
+**The browser is always headed** — you see the real window open, click and type, and it stays open after a task finishes. No headless mode. Only one resident instance is allowed: launching `desktop`/`serve` twice reuses the existing window instead of opening another or grabbing a port. The page viewport follows the real window size, and on macOS the bundled Chromium fallback uses the project icon (the Edge engine uses Microsoft Edge's system app icon). The port is configurable via `sight-browse port <n>` or `~/.sight-browse/config.json` (default 18764, deliberately avoiding 8080); `BF_PORT` overrides temporarily. Common env vars: `BF_PORT`, `BF_PROFILE`, `BF_BROWSER` (`edge` is used by default when installed; set `chromium` to force the bundled fallback).
 
 ---
 

@@ -192,13 +192,17 @@ func cmdInstall() {
 		fmt.Println("  未发现 MCP 客户端配置，运行时会在首次打开对应客户端时创建")
 	}
 
-	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.2.3-skill.zip 后自行交给 Agent。
+	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.3.0-skill.zip 后自行交给 Agent。
 	// 如需从已安装软件取回对应版本的 Skill，运行 sight-browse skill <目录>。
 
-	// 首次启动下载浏览器运行时；已就绪则秒过
+	// 首次启动下载浏览器运行时；已就绪则秒过（Edge 内核无需下载 Chromium）
 	st := inspectRuntime()
-	if st.DriverReady && st.BrowserReady {
-		fmt.Printf("✓ 浏览器运行时已就绪（driver %s / chromium-%s）\n", driverVersion, st.Revision)
+	if runtimeReadyForActiveEngine(st) {
+		if activeBrowserEngine() == "msedge" {
+			fmt.Printf("✓ 浏览器内核已就绪（Microsoft Edge / driver %s）\n", driverVersion)
+		} else {
+			fmt.Printf("✓ 浏览器运行时已就绪（driver %s / chromium-%s）\n", driverVersion, st.Revision)
+		}
 	} else {
 		fmt.Println("首次运行：正在下载浏览器运行时（约 300MB，官方源失败自动切镜像）...")
 		if err := installRuntime(false, "install"); err != nil {
@@ -214,7 +218,7 @@ func cmdInstall() {
 		InstalledAt:  time.Now().Format(time.RFC3339),
 		Binary:       selfAbs,
 		CLI:          cliPath,
-		RuntimeReady: st.DriverReady && st.BrowserReady,
+		RuntimeReady: runtimeReadyForActiveEngine(st),
 		MCP:          registered,
 	}
 	if p, err := trustFile(); err == nil {

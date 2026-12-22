@@ -46,9 +46,15 @@ func cmdLogin() {
 	}
 	defer pw.Stop()
 
-	browser, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
+	launchOpts := playwright.BrowserTypeLaunchOptions{
 		Headless: playwright.Bool(false), // 登录必须显示窗口
-	})
+	}
+	if activeBrowserEngine() == "msedge" {
+		launchOpts.Channel = playwright.String("msedge")
+	} else if exe := ensureBrandedBrowser(); exe != "" {
+		launchOpts.ExecutablePath = playwright.String(exe)
+	}
+	browser, err := pw.Chromium.Launch(launchOpts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "打开浏览器失败:", err)
 		os.Exit(1)

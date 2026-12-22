@@ -49,7 +49,7 @@ func usage() {
 
 环境变量:
   BF_PORT           临时覆盖常驻端口（优先级高于配置文件）
-  BF_BROWSER        chromium（默认）/ firefox / webkit
+  BF_BROWSER        edge（默认，已安装 Edge 时）/ chromium（内置 Chromium 回退）
   浏览器窗口         始终有头显示，任务完成后保持打开，不提供无头模式
   BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
   BF_SESSION        默认会话ID
@@ -197,14 +197,14 @@ func startServe(openDesktop bool) {
 	printUsageNotice()
 	if openDesktop {
 		st := inspectRuntime()
-		if !st.DriverReady || !st.BrowserReady {
+		if !runtimeReadyForActiveEngine(st) {
 			fmt.Println("首次启动：正在下载浏览器运行时（约 300MB，官方源失败自动切镜像）...")
 			if err := installRuntime(false, "install"); err != nil {
 				fmt.Fprintln(os.Stderr, "浏览器运行时安装失败，请运行 sight-browse init 重试:", err)
 			}
 		}
-		// 只拉起浏览器内核的空白窗口，不导航任何本地页面。
-		// 起始页 / 演示站 / 对比面板已移除；用户看到的就是 Chromium 自己的新标签页。
+		// 只拉起浏览器内核窗口，不导航任何本地页面；默认显示浏览器自己的新标签页。
+		// 起始页 / 演示站 / 对比面板已移除。
 		go func() {
 			d, ok := engine.driver.(*PwGoDriver)
 			if !ok {
@@ -215,7 +215,7 @@ func startServe(openDesktop bool) {
 			}
 		}()
 	}
-	fmt.Printf("sight-browse 已启动  http://127.0.0.1:%s/  (浏览器模式: %s)\n", port, browserName())
+	fmt.Printf("sight-browse 已启动  http://127.0.0.1:%s/  (浏览器内核: %s)\n", port, activeBrowserEngine())
 	fmt.Println("本地令牌已就绪: ~/.sight-browse/token（REST /api 调用需带 Authorization: Bearer <token>）")
 	fmt.Println("关闭方式: 关闭浏览器窗口，或运行 sight-browse quit，或在应用按 Cmd+Q")
 	// 安全加固：只绑定回环地址，且所有 /api 请求强制校验令牌。
@@ -259,8 +259,12 @@ func activateExistingWindow(url string) {
 		}
 		return
 	}
-	// macOS：激活已运行的 Sight Browse / Chromium 窗口即可。
-	_ = exec.Command("open", "-a", "Sight Browse").Run()
+	// macOS：激活已运行的浏览器窗口即可。
+	if activeBrowserEngine() == "msedge" {
+		_ = exec.Command("open", "-b", "com.microsoft.edgemac").Run()
+	} else if err := exec.Command("open", "-b", brandedBundleID).Run(); err != nil {
+		_ = exec.Command("open", "-a", "Sight Browse").Run()
+	}
 	if url != "" {
 		_ = exec.Command("open", url).Run()
 	}

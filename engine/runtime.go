@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	appVersion    = "1.2.3"
+	appVersion    = "1.3.0"
 	driverVersion = "1.62.1" // 与 playwright-go v0.6201.1 内置 CLI 一致
 )
 
@@ -236,6 +236,7 @@ func cmdStatus() {
 	fmt.Println("sight-browse 运行时状态")
 	fmt.Println("----------------------------------------------")
 	fmt.Printf("  程序版本      : %s\n", appVersion)
+	fmt.Printf("  当前内核      : %s\n", activeBrowserEngine())
 	fmt.Printf("  期望驱动      : playwright %s\n", driverVersion)
 	fmt.Printf("  驱动目录      : %s\n", st.DriverDir)
 	fmt.Printf("  驱动已安装    : %v (%s)\n", yesNo(st.DriverReady), fmtSize(st.DriverSize))
@@ -245,8 +246,12 @@ func cmdStatus() {
 		fmt.Printf("  浏览器已安装  : %v (%s)\n", yesNo(st.BrowserReady), fmtSize(st.BrowserSize))
 	}
 	fmt.Println("----------------------------------------------")
-	if st.DriverReady && st.BrowserReady {
-		fmt.Println("  ✓ 运行时就绪，可直接 serve / mcp")
+	if runtimeReadyForActiveEngine(st) {
+		if activeBrowserEngine() == "msedge" {
+			fmt.Println("  ✓ 运行时就绪（Microsoft Edge 内核），可直接 serve / mcp")
+		} else {
+			fmt.Println("  ✓ 运行时就绪，可直接 serve / mcp")
+		}
 	} else {
 		fmt.Println("  ✗ 运行时未就绪，请运行: sight-browse init")
 	}
@@ -274,10 +279,24 @@ func printUsageNotice() {
 	fmt.Fprintln(os.Stderr, "sight-browse | Source-Available（非开源）| 仅限自有系统与已授权站点；禁止未授权采集、绕过风控及未经许可的商用。详见 LICENSE")
 }
 
+// runtimeReadyForActiveEngine 判断当前内核所需的运行时是否就绪：
+// Edge 内核只需 Playwright driver（系统已安装 Edge）；内置 Chromium 还需要 Chromium 本身。
+func runtimeReadyForActiveEngine(st runtimeStatus) bool {
+	if !st.DriverReady {
+		return false
+	}
+	return activeBrowserEngine() == "msedge" || st.BrowserReady
+}
+
 // 供 health 接口展示运行时版本。
 func runtimeHealth() map[string]interface{} {
 	st := inspectRuntime()
 	port, portSource := resolvePort()
+	engine := activeBrowserEngine()
+	browserReady := st.BrowserReady
+	if engine == "msedge" {
+		browserReady = edgeAvailable()
+	}
 	return map[string]interface{}{
 		"status":        "ok",
 		"engine":        "sight-browse",
@@ -285,9 +304,9 @@ func runtimeHealth() map[string]interface{} {
 		"port":          port,
 		"port_source":   portSource,
 		"instance":      readInstance(),
-		"browser":       browserName(),
+		"browser":       engine,
 		"driver":        driverVersion,
 		"driver_ready":  st.DriverReady,
-		"browser_ready": st.BrowserReady,
+		"browser_ready": browserReady,
 	}
 }

@@ -75,18 +75,35 @@ func (d *PwGoDriver) EnsureStarted() error {
 		return fmt.Errorf("启动 playwright: %w", err)
 	}
 	// 始终以有头模式启动：浏览器窗口常驻可见，用户能随时看到自动化的全过程。
-	// macOS 上使用品牌化副本（显示名称与图标为 Sight Browse），避免 Dock 出现谷歌图标。
-	exe := ensureBrandedBrowser()
+	engineKind := activeBrowserEngine()
+	var exe string
+	if engineKind != "msedge" {
+		// macOS 品牌化副本（显示名称与图标为 Sight Browse）；Edge 内核直接使用系统 Edge。
+		exe = ensureBrandedBrowser()
+	}
 
 	if !d.persist {
 		// 默认模式使用持久化 profile（非无痕上下文）：
-		// 1) 只有真实 profile 才能渲染 Chromium 原生新标签页（无痕上下文里 chrome://newtab 是白屏）；
+		// 1) 只有真实 profile 才能渲染原生新标签页（无痕上下文里 chrome://newtab 是白屏）；
 		// 2) 像普通浏览器一样保留 Cookie / 登录态 / 历史记录，下次打开继续使用。
+		// 优先 Edge 内核（默认新标签页为国内可用的 Bing/MSN）；未安装或启动失败时回退内置 Chromium。
+		if engineKind == "msedge" {
+			ctx, page, err := launchEdgePersistent(pw)
+			if err == nil {
+				d.pw, d.browser, d.context, d.page, d.started = pw, nil, ctx, page, true
+				return nil
+			}
+			fmt.Fprintln(os.Stderr, "Edge 内核启动失败，回退到内置 Chromium:", err)
+		}
 		dataDir := filepath.Join(configDir(), "chromium-profile")
 		_ = os.MkdirAll(dataDir, 0700)
 		opts := playwright.BrowserTypeLaunchPersistentContextOptions{
 			Headless:   playwright.Bool(false),
 			NoViewport: playwright.Bool(true),
+		}
+		if runtime.GOOS == "darwin" {
+			// macOS 沙箱可用；去掉 --no-sandbox 以消除 Edge/Chrome 顶部的“不受支持的命令行标志”提示条。
+			opts.IgnoreDefaultArgs = []string{"--no-sandbox"}
 		}
 		if exe != "" {
 			opts.ExecutablePath = playwright.String(exe)
@@ -100,27 +117,14 @@ func (d *PwGoDriver) EnsureStarted() error {
 			pw.Stop()
 			return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
 		}
-		// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
+		page, err := prepareInitialBrowserPage(ctx, "chrome://newtab/")
+		if err != nil {
+			ctx.Close()
+			pw.Stop()
+			return err
+		}
+		// 导航请求层前置拦截：初始新标签页加载后再挂载。
 		installNavigationGuard(ctx)
-		pages := ctx.Pages()
-		var page playwright.Page
-		if len(pages) > 0 {
-			page = pages[0]
-		} else {
-			page, err = ctx.NewPage()
-			if err != nil {
-				ctx.Close()
-				pw.Stop()
-				return err
-			}
-		}
-		// 打开 Chromium 自己的默认新标签页；仅当系统不支持时退回内嵌起始页，绝不留白屏。
-		if _, goutErr := page.Goto("chrome://newtab/", playwright.PageGotoOptions{
-			WaitUntil: playwright.WaitUntilStateDomcontentloaded,
-			Timeout:   playwright.Float(8000),
-		}); goutErr != nil {
-			_ = page.SetContent(initialPageHTML())
-		}
 		d.pw, d.browser, d.context, d.page, d.started = pw, nil, ctx, page, true
 		return nil
 	}
@@ -129,7 +133,9 @@ func (d *PwGoDriver) EnsureStarted() error {
 	launchOpts := playwright.BrowserTypeLaunchOptions{
 		Headless: playwright.Bool(false),
 	}
-	if exe != "" {
+	if engineKind == "msedge" {
+		launchOpts.Channel = playwright.String("msedge")
+	} else if exe != "" {
 		launchOpts.ExecutablePath = playwright.String(exe)
 	}
 	browser, err := pw.Chromium.Launch(launchOpts)
@@ -175,11 +181,65 @@ func (d *PwGoDriver) EnsureStarted() error {
 		pw.Stop()
 		return err
 	}
-	// 无痕上下文里 chrome://newtab 只显示白屏，因此使用内嵌极简起始页。
-	// 起始页失败不影响功能，仅忽略错误。
-	_ = page.SetContent(initialPageHTML())
+	// 无痕上下文里内置新标签页不可用；保留 about:blank，不额外注入自定义起始页。
 	d.pw, d.browser, d.context, d.page, d.started = pw, browser, ctx, page, true
 	return nil
+}
+
+// launchEdgePersistent 用系统 Microsoft Edge 内核启动持久化有头窗口，
+// 并打开 Edge 自己的默认新标签页（按地区自动切换到 Bing/MSN 本地页面）。
+func launchEdgePersistent(pw *playwright.Playwright) (playwright.BrowserContext, playwright.Page, error) {
+	dataDir := filepath.Join(configDir(), "msedge-profile")
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		return nil, nil, err
+	}
+	opts := playwright.BrowserTypeLaunchPersistentContextOptions{
+		Channel:    playwright.String("msedge"),
+		Headless:   playwright.Bool(false),
+		NoViewport: playwright.Bool(true),
+	}
+	if runtime.GOOS == "darwin" {
+		// macOS 沙箱可用；去掉 --no-sandbox 以消除 Edge 顶部“不受支持的命令行标志”提示条。
+		opts.IgnoreDefaultArgs = []string{"--no-sandbox"}
+	}
+	// 诚实身份：按 Edge 真实 UA 追加 SightBrowse 标识。
+	if ua := edgeReducedUA(); ua != "" {
+		opts.UserAgent = playwright.String(globalTrust.UserAgent(ua))
+	}
+	ctx, err := pw.Chromium.LaunchPersistentContext(dataDir, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	page, err := prepareInitialBrowserPage(ctx, "chrome://newtab/")
+	if err != nil {
+		ctx.Close()
+		return nil, nil, err
+	}
+	// Edge 的默认新标签页按地区自动跳转（国内为 ntp.msn.cn / Bing；海外为对应地区 MSN），
+	// 因此把导航守卫放在默认页加载之后挂载；后续 Agent 导航仍受逐站授权保护。
+	installNavigationGuard(ctx)
+	return ctx, page, nil
+}
+
+// prepareInitialBrowserPage 复用/创建页面并打开浏览器自己的默认新标签页
+// （Edge 会按地区跳转到对应默认页；Chromium 为内置新标签页）。
+func prepareInitialBrowserPage(ctx playwright.BrowserContext, startURL string) (playwright.Page, error) {
+	pages := ctx.Pages()
+	var page playwright.Page
+	var err error
+	if len(pages) > 0 {
+		page = pages[0]
+	} else {
+		page, err = ctx.NewPage()
+		if err != nil {
+			return nil, err
+		}
+	}
+	_, _ = page.Goto(startURL, playwright.PageGotoOptions{
+		WaitUntil: playwright.WaitUntilStateDomcontentloaded,
+		Timeout:   playwright.Float(10000),
+	})
+	return page, nil
 }
 
 // chromiumReducedUA 按 Chromium 的 UA 缩减规则拼出有头模式真实 UA（版本号来自浏览器本体）。
