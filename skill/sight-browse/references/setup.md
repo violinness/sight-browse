@@ -5,10 +5,10 @@
 ## 安装软件（一次性）
 
 1. 下载对应平台的二进制：
-   - macOS Apple 芯片：`sight-browse-mac-arm64`
-   - macOS Intel：`sight-browse-mac-intel`
-   - Windows：`sight-browse-windows.exe`
-   - Linux：`sight-browse-linux`
+   - macOS Apple 芯片：`sight-browse-1.2.2-mac-arm64`
+   - macOS Intel：`sight-browse-1.2.2-mac-intel`
+   - Windows：`sight-browse-1.2.2-windows.exe`
+   - Linux：`sight-browse-1.2.2-linux`
 
 2. 放到 PATH 目录，例如：
    - macOS/Linux：`~/.local/bin/sight-browse`，并 `chmod +x`
@@ -19,7 +19,7 @@
    sight-browse init
    ```
 
-4. 验证：`sight-browse version` 应输出 `sight-browse 1.0.0 ...`
+4. 验证：`sight-browse version` 应输出 `sight-browse 1.2.2 ...`
 
 ## 让桥接脚本找到二进制
 

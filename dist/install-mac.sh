@@ -3,12 +3,18 @@
 set -e
 echo "== sight-browse 安装 (macOS) =="
 
+DIR="$(cd "$(dirname "$0")" && pwd)"
 ARCH=$(uname -m)
 if [ "$ARCH" = "arm64" ]; then
-  BIN="sight-browse-mac-arm64"
+  BIN=$(ls "$DIR"/sight-browse-*-mac-arm64 2>/dev/null | head -1 || true)
 else
-  BIN="sight-browse-mac-intel"
+  BIN=$(ls "$DIR"/sight-browse-*-mac-intel 2>/dev/null | head -1 || true)
 fi
+if [ -z "$BIN" ] || [ ! -f "$BIN" ]; then
+  echo "未找到同目录的版本化二进制（sight-browse-<版本>-mac-*），请从 Releases 完整下载。"
+  exit 1
+fi
+echo "使用二进制: $(basename "$BIN")"
 
 DEST="/usr/local/bin"
 if [ ! -w "$DEST" ]; then
@@ -16,7 +22,7 @@ if [ ! -w "$DEST" ]; then
   mkdir -p "$DEST"
 fi
 
-cp "$(dirname "$0")/$BIN" "$DEST/sight-browse"
+cp "$BIN" "$DEST/sight-browse"
 chmod +x "$DEST/sight-browse"
 echo "✓ 已安装到 $DEST/sight-browse"
 

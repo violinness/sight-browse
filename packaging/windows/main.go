@@ -159,9 +159,10 @@ exit $p.ExitCode
 	}
 
 	done := messageBox(
-		fmt.Sprintf("安装完成！\n\n程序: %s\n\n下一步：\n  1. 把 sight-browse-skill.zip 交给你的 Agent\n"+
+		fmt.Sprintf("安装完成！\n\n程序: %s\n\n下一步：\n  1. 把 sight-browse-%s-skill.zip 交给你的 Agent\n"+
 			"  2. 双击桌面「Sight Browse」打开可见浏览器窗口\n"+
-			"  3. 重启 Agent / MCP 客户端后即可直接调用\n\n是否现在打开浏览器？", exe),
+			"  3. 重启 Agent / MCP 客户端后即可直接调用\n\n是否现在打开浏览器？",
+			exe, version),
 		title, mbYesNo|mbIconInfo)
 	if done == idYes {
 		openWithShell(exe)

@@ -17,18 +17,18 @@ cp "$ROOT/skill/sight-browse/references/"*.md "$ENGINE/skillassets/references/"
 cd "$ENGINE"
 go test ./...
 go build -o sight-browse .
-GOOS=darwin  GOARCH=arm64 go build -o "$DIST/sight-browse-mac-arm64" .
-GOOS=darwin  GOARCH=amd64 go build -o "$DIST/sight-browse-mac-intel" .
-GOOS=windows GOARCH=amd64 go build -o "$DIST/sight-browse-windows.exe" .
-GOOS=linux   GOARCH=amd64 go build -o "$DIST/sight-browse-linux" .
+GOOS=darwin  GOARCH=arm64 go build -o "$DIST/sight-browse-$VERSION-mac-arm64" .
+GOOS=darwin  GOARCH=amd64 go build -o "$DIST/sight-browse-$VERSION-mac-intel" .
+GOOS=windows GOARCH=amd64 go build -o "$DIST/sight-browse-$VERSION-windows.exe" .
+GOOS=linux   GOARCH=amd64 go build -o "$DIST/sight-browse-$VERSION-linux" .
 
 echo "== 2/5 打包独立 Skill（交给 Agent 的那一份） =="
 (cd "$ROOT/skill" && rm -f dist/sight-browse.zip && zip -qr dist/sight-browse.zip sight-browse -x "*/__pycache__/*")
-cp "$ROOT/skill/dist/sight-browse.zip" "$DIST/sight-browse-skill.zip"
+cp "$ROOT/skill/dist/sight-browse.zip" "$DIST/sight-browse-$VERSION-skill.zip"
 
 if [[ "$(uname)" == "Darwin" ]]; then
   echo "== 3/5 构建 macOS 通用二进制、.app、.dmg、.pkg =="
-  lipo -create -output "$TMP/sight-browse-universal" "$DIST/sight-browse-mac-arm64" "$DIST/sight-browse-mac-intel"
+  lipo -create -output "$TMP/sight-browse-universal" "$DIST/sight-browse-$VERSION-mac-arm64" "$DIST/sight-browse-$VERSION-mac-intel"
   APP="$TMP/Sight Browse.app"
   mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web"
   cp "$PKG/Info.plist" "$APP/Contents/"
@@ -49,7 +49,7 @@ Sight Browse $VERSION · 安装说明
 1. 把「Sight Browse.app」拖到「应用程序」（Applications）。
 2. 双击打开，即出现完整 Chromium 浏览器窗口，可像普通浏览器一样手动使用。
    首次启动会自动下载浏览器运行时（约 300MB，需联网）。
-3. 把同目录的 sight-browse-skill.zip 解压后交给你的 Agent；
+3. 把同目录的 sight-browse-$VERSION-skill.zip 解压后交给你的 Agent；
    软件已自动注册 MCP，重启 Agent 后即可直接调用同一个可见窗口。
 
 未签名的 ad-hoc 应用：若 macOS 提示「无法验证开发者」，
@@ -88,8 +88,8 @@ fi
 
 echo "== 5/5 生成校验清单并列出产物 =="
 (cd "$DIST" && shasum -a 256 \
-  sight-browse-1.2.2-mac.dmg sight-browse-1.2.2-mac.pkg \
-  sight-browse-1.2.2-setup.exe sight-browse-skill.zip \
-  sight-browse-linux sight-browse-mac-arm64 sight-browse-mac-intel \
-  sight-browse-windows.exe install-mac.sh install-windows.ps1 > SHA256SUMS.txt)
+  "sight-browse-$VERSION-mac.dmg" "sight-browse-$VERSION-mac.pkg" \
+  "sight-browse-$VERSION-setup.exe" "sight-browse-$VERSION-skill.zip" \
+  "sight-browse-$VERSION-linux" "sight-browse-$VERSION-mac-arm64" "sight-browse-$VERSION-mac-intel" \
+  "sight-browse-$VERSION-windows.exe" install-mac.sh install-windows.ps1 > SHA256SUMS.txt)
 ls -lh "$DIST"

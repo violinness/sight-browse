@@ -192,7 +192,7 @@ func cmdInstall() {
 		fmt.Println("  未发现 MCP 客户端配置，运行时会在首次打开对应客户端时创建")
 	}
 
-	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-skill.zip 后自行交给 Agent。
+	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.2.2-skill.zip 后自行交给 Agent。
 	// 如需从已安装软件取回对应版本的 Skill，运行 sight-browse skill <目录>。
 
 	// 首次启动下载浏览器运行时；已就绪则秒过
@@ -224,7 +224,7 @@ func cmdInstall() {
 	}
 
 	fmt.Println("\n完成。接下来：")
-	fmt.Println("  1. 把 sight-browse-skill.zip 交给你的 Agent（一份 Skill）")
+	fmt.Printf("  1. 把 sight-browse-%s-skill.zip 交给你的 Agent（一份 Skill）\n", appVersion)
 	fmt.Println("  2. 双击桌面「Sight Browse」打开浏览器窗口，可像普通浏览器一样手动使用")
 	fmt.Println("  3. 重启 Agent / MCP 客户端，即可直接调用本浏览器")
 	fmt.Println("  sight-browse skill   # 从软件导出对应版本的 Skill")
@@ -243,5 +243,5 @@ func cmdSkillExport() {
 		fmt.Fprintln(os.Stderr, "导出 Skill 失败:", err)
 		os.Exit(1)
 	}
-	fmt.Printf("✓ Skill 已导出到: %s\n  把该目录（或 sight-browse-skill.zip）交给 Agent 即可。\n", abs)
+	fmt.Printf("✓ Skill 已导出到: %s\n  把该目录（或 sight-browse-%s-skill.zip）交给 Agent 即可。\n", abs, appVersion)
 }

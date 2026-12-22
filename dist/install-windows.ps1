@@ -5,7 +5,12 @@
 
 Write-Host "== sight-browse 安装 (Windows) =="
 
-$source = Join-Path $PSScriptRoot "sight-browse-windows.exe"
+$source = (Get-ChildItem -Path $PSScriptRoot -Filter "sight-browse-*-windows.exe" | Select-Object -First 1).FullName
+if (-not $source -or -not (Test-Path $source)) {
+    Write-Host "未找到同目录的版本化二进制（sight-browse-<版本>-windows.exe），请从 Releases 完整下载。"
+    exit 1
+}
+Write-Host "使用二进制: $(Split-Path $source -Leaf)"
 $destDir = "$env:LOCALAPPDATA\Programs\sight-browse"
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 $dest = Join-Path $destDir "sight-browse.exe"
