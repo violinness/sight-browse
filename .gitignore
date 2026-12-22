@@ -11,6 +11,7 @@ engine/sight-browse
 engine/browseforge
 dist/browseforge-*
 dist/sight-browse-*
+dist/SHA256SUMS.txt
 *.exe
 *.zip
 packaging/icon.iconset/

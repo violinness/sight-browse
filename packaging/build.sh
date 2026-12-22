@@ -86,5 +86,10 @@ else
   echo "  跳过：未找到 $PKG/windows/build.sh"
 fi
 
-echo "== 5/5 产物清单 =="
+echo "== 5/5 生成校验清单并列出产物 =="
+(cd "$DIST" && shasum -a 256 \
+  sight-browse-1.1.0-mac.dmg sight-browse-1.1.0-mac.pkg \
+  sight-browse-1.1.0-setup.exe sight-browse-skill.zip \
+  sight-browse-linux sight-browse-mac-arm64 sight-browse-mac-intel \
+  sight-browse-windows.exe > SHA256SUMS.txt)
 ls -lh "$DIST"
