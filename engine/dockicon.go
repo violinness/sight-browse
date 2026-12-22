@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"fmt"
@@ -11,90 +10,186 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 )
 
 //go:embed assets/AppIcon.icns
 var appIconICNS []byte
 
-// applyDockIcon 把 Playwright 下载的 "Google Chrome for Testing.app" 图标替换为
-// 项目自己的 AppIcon.icns，解决 macOS Dock / 侧边栏显示谷歌图标的问题。
+// 品牌化浏览器（macOS）
 //
-// 设计原则：
-//   - 幂等：已替换则跳过（比较 sha256）
-//   - 可恢复：原图标备份为 app.icns.sight-browse-original
-//   - 只改本机 Playwright 缓存，不改系统、不联网、不伪造浏览器身份
-func applyDockIcon() {
-	if runtime.GOOS != "darwin" {
-		return
-	}
+// Playwright 启动的是 Playwright 缓存里的 "Google Chrome for Testing.app"。
+// 直接改它内部的 app.icns 会被 LaunchServices / Dock 的图标缓存忽略，而且
+// bundle 名称仍是 "Google Chrome for Testing"，Dock 和菜单栏都显示谷歌的名字。
+//
+// 这里的做法：把原版 Chrome for Testing.app 克隆（APFS clone，几乎不占额外磁盘）
+// 到 ~/.sight-browse/browser/Sight Browse.app，改写 Info.plist 的显示名称并
+// 替换为项目图标，再启动这份副本。原版缓存保持不动，Playwright 仍按版本管理它。
+
+const (
+	brandedAppName  = "Sight Browse.app"
+	brandedBundleID = "com.sight-browse.browser"
+)
+
+// brandedSourceApp 返回 Playwright 缓存里当前 Chromium 的 .app 路径。
+func brandedSourceApp() string {
 	uc, err := os.UserCacheDir()
 	if err != nil {
-		return
+		return ""
 	}
 	root := filepath.Join(uc, "ms-playwright")
-	apps, _ := filepath.Glob(filepath.Join(root, "chromium-*", "chrome-mac*", "*.app"))
-	if len(apps) == 0 {
-		return
+	var patterns []string
+	// 优先与当前 driver 的期望 revision 对齐。
+	if rev := strings.TrimSpace(inspectRuntime().Revision); rev != "" {
+		patterns = append(patterns, filepath.Join(root, "chromium-"+rev, "chrome-mac*", "*.app"))
 	}
-	sort.Strings(apps)
-	wantSum := sha256.Sum256(appIconICNS)
-	for _, app := range apps {
-		res := filepath.Join(app, "Contents", "Resources")
-		icon := filepath.Join(res, "app.icns")
-		backup := icon + ".sight-browse-original"
-		info, err := os.Stat(icon)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		cur, err := os.ReadFile(icon)
-		if err == nil {
-			sum := sha256.Sum256(cur)
-			if sum == wantSum {
-				continue // 已经是项目图标
-			}
-			if _, err := os.Stat(backup); os.IsNotExist(err) {
-				_ = os.WriteFile(backup, cur, 0644) // 仅备份一次，保留原版可恢复
+	patterns = append(patterns, filepath.Join(root, "chromium-*", "chrome-mac*", "*.app"))
+	for _, p := range patterns {
+		apps, _ := filepath.Glob(p)
+		sort.Sort(sort.Reverse(sort.StringSlice(apps)))
+		for _, app := range apps {
+			if chromeExecutable(app) != "" && pathExists(filepath.Join(app, "Contents", "Info.plist")) {
+				return app
 			}
 		}
-		if err := os.WriteFile(icon, appIconICNS, 0644); err != nil {
-			continue
-		}
-		// 通知 macOS 图标缓存刷新（失败不影响功能）
-		_ = exec.Command("touch", app).Run()
 	}
-	refreshDock()
+	return ""
 }
 
-// refreshDock 让 Dock 重新读取图标；用 killall 而非重启浏览器。
-func refreshDock() {
-	if runtime.GOOS != "darwin" {
-		return
-	}
-	_ = exec.Command("killall", "Dock").Run()
-}
-
-// restoreDockIcon 恢复 Playwright 原始图标（供维护/排障使用）。
-func restoreDockIcon() string {
-	if runtime.GOOS != "darwin" {
-		return "仅 macOS 支持"
-	}
-	uc, err := os.UserCacheDir()
+// chromeExecutable 返回 .app 内 Contents/MacOS 下的主可执行文件。
+func chromeExecutable(app string) string {
+	entries, err := os.ReadDir(filepath.Join(app, "Contents", "MacOS"))
 	if err != nil {
-		return err.Error()
+		return ""
 	}
-	apps, _ := filepath.Glob(filepath.Join(uc, "ms-playwright", "chromium-*", "chrome-mac*", "*.app"))
-	restored := 0
-	for _, app := range apps {
-		icon := filepath.Join(app, "Contents", "Resources", "app.icns")
-		backup := icon + ".sight-browse-original"
-		if b, err := os.ReadFile(backup); err == nil {
-			if err := os.WriteFile(icon, b, 0644); err == nil {
-				restored++
-			}
+	for _, e := range entries {
+		if !e.IsDir() {
+			return filepath.Join(app, "Contents", "MacOS", e.Name())
 		}
 	}
-	refreshDock()
-	return fmt.Sprintf("已恢复 %d 个浏览器图标", restored)
+	return ""
+}
+
+// ensureBrandedBrowser 准备并返回品牌化浏览器可执行文件路径；
+// 非 macOS 或找不到 Chromium 时返回空字符串（调用方回退到默认 Playwright 启动）。
+func ensureBrandedBrowser() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	src := brandedSourceApp()
+	if src == "" {
+		return ""
+	}
+	// 旧版本曾直接替换 Playwright 缓存里的图标；若发现备份则恢复原版，保持缓存干净。
+	restoreOriginalPlaywrightIcon(src)
+
+	root := filepath.Join(configDir(), "browser")
+	dst := filepath.Join(root, brandedAppName)
+	marker := filepath.Join(root, ".source")
+	exe := filepath.Join(dst, "Contents", "MacOS", filepath.Base(chromeExecutable(src)))
+
+	fp := brandFingerprint(src)
+	if pathExists(exe) && fileHasContent(marker, fp) && brandedIconOK(dst) {
+		return exe
+	}
+
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return ""
+	}
+	tmp := filepath.Join(root, ".building.app")
+	_ = os.RemoveAll(tmp)
+	if err := cloneAppBundle(src, tmp); err != nil {
+		return ""
+	}
+	brandAppBundle(tmp)
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.RemoveAll(dst)
+		if err := os.Rename(tmp, dst); err != nil {
+			_ = os.RemoveAll(tmp)
+			return ""
+		}
+	}
+	_ = os.WriteFile(marker, []byte(fp), 0600)
+	registerBundle(dst)
+	return exe
+}
+
+// brandFingerprint 标识源 bundle 的版本，源更换或更新后自动重建副本。
+func brandFingerprint(src string) string {
+	st, err := os.Stat(src)
+	mod := int64(0)
+	if err == nil {
+		mod = st.ModTime().UnixNano()
+	}
+	sum := sha256.Sum256(appIconICNS)
+	return fmt.Sprintf("v3|%s|%d|%x", src, mod, sum[:8])
+}
+
+func fileHasContent(path, want string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(b)) == want
+}
+
+// cloneAppBundle 用 APFS clonefile 克隆 .app（写时复制，几乎不占额外空间），失败时退回 ditto。
+func cloneAppBundle(src, dst string) error {
+	_ = os.RemoveAll(dst)
+	if err := exec.Command("cp", "-cR", src, dst).Run(); err == nil {
+		return nil
+	}
+	if err := exec.Command("ditto", src, dst).Run(); err == nil {
+		return nil
+	}
+	_ = os.RemoveAll(dst)
+	return fmt.Errorf("克隆浏览器失败: %s", src)
+}
+
+// brandAppBundle 修改副本的显示名称与图标（不改可执行名，Playwright 仍可启动）。
+func brandAppBundle(app string) {
+	plist := filepath.Join(app, "Contents", "Info.plist")
+	// 独立 Bundle ID：避免 IconServices 用原版 Chrome 的 Bundle ID 命中旧图标缓存。
+	// 删除 CFBundleIconName：原版用它指向 Assets.car 里的谷歌图标，会盖过 app.icns；
+	// 删掉后系统改用 CFBundleIconFile=app.icns，即项目图标。
+	_ = exec.Command("/usr/libexec/PlistBuddy",
+		"-c", "Set :CFBundleName Sight Browse",
+		"-c", "Set :CFBundleDisplayName Sight Browse",
+		"-c", "Set :CFBundleIdentifier "+brandedBundleID,
+		plist).Run()
+	_ = exec.Command("/usr/libexec/PlistBuddy", "-c", "Delete :CFBundleIconName", plist).Run()
+	_ = exec.Command("/usr/libexec/PlistBuddy", "-c", "Delete :CFBundleIconName",
+		filepath.Join(app, "Contents", "Frameworks", "Google Chrome for Testing Framework.framework",
+			"Versions", "Current", "Helpers", "Google Chrome for Testing Helper (Alerts).app", "Contents", "Info.plist")).Run()
+
+	icon := filepath.Join(app, "Contents", "Resources", "app.icns")
+	if info, err := os.Stat(icon); err == nil && !info.IsDir() {
+		_ = os.WriteFile(icon, appIconICNS, 0644)
+	}
+	_ = os.Chtimes(app, time.Now(), time.Now())
+}
+
+// registerBundle 通知 LaunchServices 重新登记副本，确保 Dock / 菜单栏立即使用新名称与图标。
+func registerBundle(app string) {
+	lsregister := "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+	if pathExists(lsregister) {
+		_ = exec.Command(lsregister, "-f", app).Run()
+	}
+}
+
+func brandedIconOK(app string) bool {
+	b, err := os.ReadFile(filepath.Join(app, "Contents", "Resources", "app.icns"))
+	if err != nil {
+		return false
+	}
+	return sha256.Sum256(b) == sha256.Sum256(appIconICNS)
+}
+
+// restoreOriginalPlaywrightIcon 把旧版本对 Playwright 缓存图标做的就地替换还原。
+func restoreOriginalPlaywrightIcon(app string) {
+	icon := filepath.Join(app, "Contents", "Resources", "app.icns")
+	backup := icon + ".sight-browse-original"
+	if b, err := os.ReadFile(backup); err == nil {
+		_ = os.WriteFile(icon, b, 0644)
+		_ = os.Remove(backup)
+	}
 }
 
 // browserIconStatus 返回当前图标状态，供 status 展示。
@@ -102,24 +197,9 @@ func browserIconStatus() string {
 	if runtime.GOOS != "darwin" {
 		return "n/a"
 	}
-	uc, err := os.UserCacheDir()
-	if err != nil {
-		return "unknown"
+	dst := filepath.Join(configDir(), "browser", brandedAppName)
+	if pathExists(dst) && brandedIconOK(dst) {
+		return "custom (Sight Browse)"
 	}
-	apps, _ := filepath.Glob(filepath.Join(uc, "ms-playwright", "chromium-*", "chrome-mac*", "*.app"))
-	wantSum := sha256.Sum256(appIconICNS)
-	for _, app := range apps {
-		b, err := os.ReadFile(filepath.Join(app, "Contents", "Resources", "app.icns"))
-		if err != nil {
-			continue
-		}
-		if sha256.Sum256(b) == wantSum {
-			return "custom"
-		}
-		return strings.TrimSpace(filepath.Base(filepath.Dir(filepath.Dir(app))))
-	}
-	return "unknown"
+	return "default"
 }
-
-// bytesEqual 供内部小工具使用，避免显式引入额外依赖。
-var _ = bytes.Equal

@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,12 +74,65 @@ func (d *PwGoDriver) EnsureStarted() error {
 	if err != nil {
 		return fmt.Errorf("启动 playwright: %w", err)
 	}
-	// macOS：在启动前把 Chrome for Testing 的图标换成项目图标，Dock 才不会显示谷歌图标。
-	applyDockIcon()
 	// 始终以有头模式启动：浏览器窗口常驻可见，用户能随时看到自动化的全过程。
-	browser, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
+	// macOS 上使用品牌化副本（显示名称与图标为 Sight Browse），避免 Dock 出现谷歌图标。
+	exe := ensureBrandedBrowser()
+
+	if !d.persist {
+		// 默认模式使用持久化 profile（非无痕上下文）：
+		// 1) 只有真实 profile 才能渲染 Chromium 原生新标签页（无痕上下文里 chrome://newtab 是白屏）；
+		// 2) 像普通浏览器一样保留 Cookie / 登录态 / 历史记录，下次打开继续使用。
+		dataDir := filepath.Join(configDir(), "chromium-profile")
+		_ = os.MkdirAll(dataDir, 0700)
+		opts := playwright.BrowserTypeLaunchPersistentContextOptions{
+			Headless:   playwright.Bool(false),
+			NoViewport: playwright.Bool(true),
+		}
+		if exe != "" {
+			opts.ExecutablePath = playwright.String(exe)
+		}
+		// 诚实身份：在真实 Chromium UA 后追加 SightBrowse 标识。
+		if ua := chromiumReducedUA(exe); ua != "" {
+			opts.UserAgent = playwright.String(globalTrust.UserAgent(ua))
+		}
+		ctx, err := pw.Chromium.LaunchPersistentContext(dataDir, opts)
+		if err != nil {
+			pw.Stop()
+			return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
+		}
+		// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
+		installNavigationGuard(ctx)
+		pages := ctx.Pages()
+		var page playwright.Page
+		if len(pages) > 0 {
+			page = pages[0]
+		} else {
+			page, err = ctx.NewPage()
+			if err != nil {
+				ctx.Close()
+				pw.Stop()
+				return err
+			}
+		}
+		// 打开 Chromium 自己的默认新标签页；仅当系统不支持时退回内嵌起始页，绝不留白屏。
+		if _, goutErr := page.Goto("chrome://newtab/", playwright.PageGotoOptions{
+			WaitUntil: playwright.WaitUntilStateDomcontentloaded,
+			Timeout:   playwright.Float(8000),
+		}); goutErr != nil {
+			_ = page.SetContent(initialPageHTML())
+		}
+		d.pw, d.browser, d.context, d.page, d.started = pw, nil, ctx, page, true
+		return nil
+	}
+
+	// 显式 BF_PROFILE 模式：临时上下文 + 登录态文件（cookies + localStorage）恢复。
+	launchOpts := playwright.BrowserTypeLaunchOptions{
 		Headless: playwright.Bool(false),
-	})
+	}
+	if exe != "" {
+		launchOpts.ExecutablePath = playwright.String(exe)
+	}
+	browser, err := pw.Chromium.Launch(launchOpts)
 	if err != nil {
 		pw.Stop()
 		return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
@@ -119,8 +175,45 @@ func (d *PwGoDriver) EnsureStarted() error {
 		pw.Stop()
 		return err
 	}
+	// 无痕上下文里 chrome://newtab 只显示白屏，因此使用内嵌极简起始页。
+	// 起始页失败不影响功能，仅忽略错误。
+	_ = page.SetContent(initialPageHTML())
 	d.pw, d.browser, d.context, d.page, d.started = pw, browser, ctx, page, true
 	return nil
+}
+
+// chromiumReducedUA 按 Chromium 的 UA 缩减规则拼出有头模式真实 UA（版本号来自浏览器本体）。
+// 用于持久化上下文：Playwright 的 LaunchPersistentContext 必须在启动前给出 UserAgent。
+func chromiumReducedUA(exe string) string {
+	if exe == "" {
+		return ""
+	}
+	out, err := exec.Command(exe, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	major := ""
+	for _, f := range strings.Fields(string(out)) {
+		if i := strings.IndexByte(f, '.'); i > 0 {
+			if _, err := strconv.Atoi(f[:i]); err == nil {
+				major = f[:i]
+				break
+			}
+		}
+	}
+	if major == "" {
+		return ""
+	}
+	var platform string
+	switch runtime.GOOS {
+	case "darwin":
+		platform = "Macintosh; Intel Mac OS X 10_15_7"
+	case "windows":
+		platform = "Windows NT 10.0; Win64; x64"
+	default:
+		platform = "X11; Linux x86_64"
+	}
+	return fmt.Sprintf("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36", platform, major)
 }
 
 // Close 释放浏览器资源（持久化 profile 的数据已自动落盘）。
