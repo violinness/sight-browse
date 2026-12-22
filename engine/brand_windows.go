@@ -94,9 +94,17 @@ func ensureBrandedBrowserWindows() string {
 		_ = os.RemoveAll(tmp)
 		return ""
 	}
-	if err := patchWindowsExeIcon(filepath.Join(tmp, "chrome.exe"), appIconICO); err != nil {
-		// 图标替换失败不影响浏览器本身可用，仍使用品牌目录启动
-		fmt.Fprintln(os.Stderr, "品牌化 Chromium 图标失败（将使用默认图标）:", err)
+	tmpExe := filepath.Join(tmp, "chrome.exe")
+	if err := patchWindowsExeIcon(tmpExe, appIconICO); err != nil {
+		fmt.Fprintln(os.Stderr, "品牌化 Chromium 图标失败，回退原版浏览器:", err)
+		_ = os.RemoveAll(tmp)
+		return ""
+	}
+	// 自检：改写后的 PE 必须仍能作为资源模块加载且包含图标组，避免把损坏的 exe 交给浏览器
+	if gs, _, verr := enumWinIconGroups(tmpExe); verr != nil || len(gs) == 0 {
+		fmt.Fprintln(os.Stderr, "品牌化 Chromium 图标自检失败，回退原版浏览器:", verr)
+		_ = os.RemoveAll(tmp)
+		return ""
 	}
 	_ = os.RemoveAll(dstDir)
 	if err := os.Rename(tmp, dstDir); err != nil {

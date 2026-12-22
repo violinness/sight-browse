@@ -58,6 +58,36 @@ func portInUse(port int) bool {
 	return false
 }
 
+// instanceHealthy 用本地令牌探测实例的 /api/health，确认端口确实由 sight-browse 提供服务。
+func instanceHealthy(info *instanceInfo) bool {
+	if info == nil || info.Port <= 0 {
+		return false
+	}
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/health", info.Port), nil)
+	if err != nil {
+		return false
+	}
+	if tok := localToken(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	cli := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var body struct {
+		Engine string `json:"engine"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+		return false
+	}
+	return body.Engine == "sight-browse"
+}
+
 // findRunningInstance 探测本机是否已有 sight-browse 常驻服务。
 // 除了锁文件，还扫描已知端口（兼容旧版本没有 instance.json 的情况），
 // 避免升级后开出第二个窗口。
@@ -65,7 +95,11 @@ func findRunningInstance() *instanceInfo {
 	// 最可靠的判据：锁文件里的 PID 仍是活进程 → 一定是已有实例，直接返回，
 	// 不依赖 health 探测（health 受令牌保护，且旧版本行为不一致）。
 	if info := readInstance(); info != nil && info.PID > 0 && processAlive(info.PID) {
-		return info
+		// PID 存活还不够：可能已崩溃后 PID 被其他程序复用。必须确认它仍是 sight-browse
+		// 或能通过本地令牌健康检查，否则按陈旧锁处理。
+		if processIsSightBrowse(info.PID) || instanceHealthy(info) {
+			return info
+		}
 	}
 
 	// 兜底：兼容没有实例锁的旧版本，扫描已知端口。
@@ -130,7 +164,7 @@ func cmdInstance() {
 		fmt.Println("当前没有常驻实例。运行 sight-browse desktop 启动。")
 		return
 	}
-	alive := processAlive(info.PID)
+	alive := processAlive(info.PID) && (processIsSightBrowse(info.PID) || instanceHealthy(info))
 	fmt.Printf("常驻实例: PID=%d 端口=%d 版本=%s 状态=%s\n",
 		info.PID, info.Port, info.Version, map[bool]string{true: "运行中", false: "已停止"}[alive])
 	fmt.Printf("控制地址: http://127.0.0.1:%d/\n", info.Port)

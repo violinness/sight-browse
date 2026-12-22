@@ -84,6 +84,11 @@ func activeBrowserEngine() string {
 	return "chromium"
 }
 
+// browserForcedChromium 表示用户通过环境变量显式强制使用 Chromium（失败时不自动回退 Edge）。
+func browserForcedChromium() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("BF_BROWSER")), "chromium")
+}
+
 // edgeMajorVersion 读取本机 Edge 的主版本号（用于拼真实 UA）。
 func edgeMajorVersion() string {
 	exe := edgeExecutable()

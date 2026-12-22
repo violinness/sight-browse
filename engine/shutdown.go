@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -51,14 +52,40 @@ func setupGracefulShutdown(srv *http.Server) {
 // 也支持从菜单栏/脚本调用。找不到实例时给出清晰提示。
 func cmdQuit() {
 	info := readInstance()
-	if info == nil || info.PID <= 0 || !processAlive(info.PID) {
+	if info == nil || info.PID <= 0 || !processAlive(info.PID) || (!processIsSightBrowse(info.PID) && !instanceHealthy(info)) {
 		fmt.Println("当前没有运行中的 sight-browse 实例。")
-		// 清理陈旧锁
-		removeInstance()
+		removeInstance() // 清理陈旧锁
 		return
 	}
 	if info.PID == os.Getpid() {
 		fmt.Println("已在当前进程，无需退出。")
+		return
+	}
+	// 优先通过本地 API 优雅退出（同时关闭浏览器窗口）；失败再按已校验身份的 PID 发信号。
+	if instanceHealthy(info) {
+		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/close", info.Port),
+			strings.NewReader("{}"))
+		if err == nil {
+			if tok := localToken(); tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			if resp, derr := (&http.Client{Timeout: 3 * time.Second}).Do(req); derr == nil {
+				_ = resp.Body.Close()
+			}
+		}
+		for i := 0; i < 40; i++ {
+			if !processAlive(info.PID) {
+				fmt.Println("已关闭。")
+				removeInstance()
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	if !processIsSightBrowse(info.PID) {
+		fmt.Fprintln(os.Stderr, "实例 PID 已不是 sight-browse（可能被系统复用），已清理陈旧锁。")
+		removeInstance()
 		return
 	}
 	proc, err := os.FindProcess(info.PID)

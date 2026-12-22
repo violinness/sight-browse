@@ -285,7 +285,7 @@ func proxyToolCallToServe(name string, args map[string]interface{}) ([]map[strin
 		return nil, false, false
 	}
 	body, _ := json.Marshal(map[string]interface{}{"name": name, "arguments": args})
-	res, err := agentHTTP(http.MethodPost, "/api/tool", body, 180*time.Second)
+	res, err := agentHTTP(http.MethodPost, "/api/tool", body, 30*time.Minute)
 	if err != nil {
 		return nil, false, false
 	}

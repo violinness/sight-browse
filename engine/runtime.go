@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	appVersion    = "1.4.3"
+	appVersion    = "1.4.4"
 	driverVersion = "1.62.1" // 与 playwright-go v0.6201.1 内置 CLI 一致
 )
 
@@ -179,8 +179,10 @@ func installRuntime(force bool, action string) error {
 	} else if os.Getenv("PLAYWRIGHT_DOWNLOAD_HOST") != "" || os.Getenv("BF_NO_MIRROR_FALLBACK") == "1" {
 		return err
 	}
-	fmt.Println("官方 CDN 下载失败，自动切换国内镜像重试...")
+	fmt.Println("官方源下载失败，自动切换国内镜像重试（浏览器 + 驱动 npm/Node）...")
 	os.Setenv("PLAYWRIGHT_DOWNLOAD_HOST", "https://cdn.npmmirror.com/binaries/playwright")
+	os.Setenv("PLAYWRIGHT_GO_NPM_REGISTRY", "https://registry.npmmirror.com")
+	os.Setenv("NODE_MIRROR", "https://npmmirror.com/mirrors/node")
 	return playwright.Install(newOpts())
 }
 
@@ -245,6 +247,7 @@ func cmdStatus() {
 		fmt.Printf("  浏览器目录    : %s\n", st.BrowserDir)
 		fmt.Printf("  浏览器已安装  : %v (%s)\n", yesNo(st.BrowserReady), fmtSize(st.BrowserSize))
 	}
+	fmt.Printf("  浏览器图标    : %s\n", browserIconStatus())
 	fmt.Println("----------------------------------------------")
 	if runtimeReadyForActiveEngine(st) {
 		if activeBrowserEngine() == "msedge" {

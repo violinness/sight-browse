@@ -7,13 +7,13 @@
 ## 安装软件（一次性）
 
 1. 下载对应平台的安装包/二进制（GitHub Releases）：
-   - macOS：`sight-browse-1.4.3-mac.pkg`（通用版，支持 Apple 芯片与 Intel；自动装到 /Applications 并写 /usr/local/bin）
-   - Windows：`sight-browse-1.4.3-setup.exe`（原生安装器）
-   - Linux：`sight-browse-1.4.3-linux`（裸二进制）
+   - macOS：`sight-browse-1.4.4-mac.pkg`（通用版，支持 Apple 芯片与 Intel；自动装到 /Applications 并写 /usr/local/bin）
+   - Windows：`sight-browse-1.4.4-setup.exe`（原生安装器）
+   - Linux：`sight-browse-1.4.4-linux`（裸二进制）
 
 2. macOS 一句安装（推荐，不自动打开）：
    ```bash
-   curl -L -o /tmp/sight-browse-1.4.3-mac.pkg https://github.com/violinness/sight-browse/releases/download/v1.4.3/sight-browse-1.4.3-mac.pkg && sudo installer -pkg /tmp/sight-browse-1.4.3-mac.pkg -target /
+   curl -L -o /tmp/sight-browse-1.4.4-mac.pkg https://github.com/violinness/sight-browse/releases/download/v1.4.4/sight-browse-1.4.4-mac.pkg && sudo installer -pkg /tmp/sight-browse-1.4.4-mac.pkg -target /
    ```
 
 3. 首次初始化（下载浏览器运行时，约 150–300MB；安装器与首次打开应用会自动执行）：
@@ -26,7 +26,7 @@
    sight-browse version
    sight-browse agent find
    ```
-   应输出 `sight-browse 1.4.3 ...` 与 `{"ok": true, "binary": "..."}`。
+   应输出 `sight-browse 1.4.4 ...` 与 `{"ok": true, "binary": "..."}`。
 
 ## 二进制位置
 

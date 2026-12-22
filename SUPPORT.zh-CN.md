@@ -17,7 +17,7 @@
 | REST 调用返回 401 | 每个 `/api` 请求都需本地令牌：`curl -H "Authorization: Bearer $(cat ~/.sight-browse/token)" ...`。Skill 脚本会自动携带。 |
 | 浏览器窗口关掉了 | 双击桌面「**Sight Browse**」或运行 `sight-browse desktop`。窗口始终有头、不会自动关闭。 |
 | 软件关不掉 / 后台还在运行 | 直接**关闭浏览器窗口**即可自动退出；或运行 `sight-browse quit`；或在应用按 `Cmd+Q`。退出会同时关闭服务并释放端口。 |
-| 需要给另一个 Agent 配 Skill | 运行 `sight-browse skill [目录]` 导出与当前安装包同版本的 Skill，或从 [Releases](https://github.com/violinness/sight-browse/releases/latest) 下载 `sight-browse-1.4.3-skill.zip`。 |
+| 需要给另一个 Agent 配 Skill | 运行 `sight-browse skill [目录]` 导出与当前安装包同版本的 Skill，或从 [Releases](https://github.com/violinness/sight-browse/releases/latest) 下载 `sight-browse-1.4.4-skill.zip`。 |
 
 ## 常用命令
 

@@ -86,7 +86,7 @@ func (d *PwGoDriver) EnsureStarted() error {
 		// 默认模式使用持久化 profile（非无痕上下文）：
 		// 1) 只有真实 profile 才能渲染原生新标签页（无痕上下文里 chrome://newtab 是白屏）；
 		// 2) 像普通浏览器一样保留 Cookie / 登录态 / 历史记录，下次打开继续使用。
-		// 优先 Edge 内核（默认新标签页为国内可用的 Bing/MSN）；未安装或启动失败时回退内置 Chromium。
+		// 默认品牌化 Chromium（项目图标 + Bing 启动页）；显式 BF_BROWSER=edge 时用系统 Edge。
 		if engineKind == "msedge" {
 			ctx, page, err := launchEdgePersistent(pw)
 			if err == nil {
@@ -114,6 +114,16 @@ func (d *PwGoDriver) EnsureStarted() error {
 		}
 		ctx, err := pw.Chromium.LaunchPersistentContext(dataDir, opts)
 		if err != nil {
+			// Chromium 不可用（未下载/被清理/启动失败）时，若本机有 Edge 且用户未强制 chromium，自动回退 Edge。
+			if !browserForcedChromium() && edgeAvailable() {
+				fmt.Fprintln(os.Stderr, "Chromium 内核启动失败，自动回退到系统 Edge:", err)
+				if ectx, epage, eerr := launchEdgePersistent(pw); eerr == nil {
+					d.pw, d.browser, d.context, d.page, d.started = pw, nil, ectx, epage, true
+					return nil
+				} else {
+					fmt.Fprintln(os.Stderr, "Edge 回退也失败:", eerr)
+				}
+			}
 			pw.Stop()
 			return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
 		}
@@ -139,6 +149,12 @@ func (d *PwGoDriver) EnsureStarted() error {
 		launchOpts.ExecutablePath = playwright.String(exe)
 	}
 	browser, err := pw.Chromium.Launch(launchOpts)
+	if err != nil && engineKind != "msedge" && !browserForcedChromium() && edgeAvailable() {
+		fmt.Fprintln(os.Stderr, "Chromium 内核启动失败，自动回退到系统 Edge:", err)
+		launchOpts.Channel = playwright.String("msedge")
+		launchOpts.ExecutablePath = nil
+		browser, err = pw.Chromium.Launch(launchOpts)
+	}
 	if err != nil {
 		pw.Stop()
 		return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
