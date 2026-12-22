@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="./logo.jpg"><img src="./logo.jpg" width="180" alt="Sight Browse" /></a>
+  <a href="./logo.png"><img src="./logo.png" width="160" alt="Sight Browse" /></a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
