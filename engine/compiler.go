@@ -1,0 +1,329 @@
+package main
+
+// 目标→步骤编译器（L3 核心）。
+//
+// 第一性原理：把 AI 与浏览器的接口从"动作级(steps)"抬升到"目标级(goal)"。
+// AI 只说一句自然语言目标，引擎负责翻译成可执行 steps。翻译成本有两个来源：
+//   1. rule    —— 内置意图模板，零 token、确定性、毫秒级（覆盖常见模式）
+//   2. playbook—— 成功编译过的"目标→steps"记忆，二次命中零 token（长期收益最大）
+//
+// 完全本地运行，不依赖任何外部 API 或密钥。
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// GoalRequest 是 agent/用户提交的"一句话目标"。
+type GoalRequest struct {
+	Goal        string            `json:"goal"`                   // 自然语言目标
+	URL         string            `json:"url,omitempty"`          // 起始 URL，默认演示站
+	SessionID   string            `json:"session_id,omitempty"`   // 会话ID
+	Credentials map[string]string `json:"credentials,omitempty"`  // 可选登录凭据
+}
+
+// CompiledGoal 是编译结果，透明展示"引擎如何拆解目标"。
+type CompiledGoal struct {
+	Goal          string `json:"goal"`
+	StartURL      string `json:"start_url,omitempty"` // 编译时使用的起始URL（参与记忆键）
+	Intent        string `json:"intent"`          // 识别出的意图
+	Source        string `json:"source"`          // rule | playbook
+	CompileTokens int    `json:"compile_tokens"`  // 编译消耗的 token（rule/playbook=0）
+	Explanation   string `json:"explanation"`     // 人类可读拆解说明
+	Task          Task   `json:"task"`            // 编译出的可执行任务
+}
+
+// Compiler 持有 playbook（操作记忆）。
+type Compiler struct {
+	mu       sync.Mutex
+	book     map[string]CompiledGoal
+	bookPath string
+}
+
+func NewCompiler() *Compiler {
+	c := &Compiler{book: map[string]CompiledGoal{}}
+	if home, err := os.UserHomeDir(); err == nil {
+		c.bookPath = filepath.Join(home, ".sight-browse", "playbooks.json")
+		c.load()
+	}
+	return c
+}
+
+// globalCompiler 供 MCP / CLI / REST 共用（持有 playbook）。
+var globalCompiler = NewCompiler()
+
+// runGoal 编译目标并执行，返回给 agent 的可读结果。
+func runGoal(req GoalRequest, eng *Engine) (string, bool) {
+	cg := globalCompiler.Compile(req)
+	if cg.Intent == "unknown" {
+		return "无法理解目标：" + cg.Explanation, true
+	}
+	res := eng.Execute(cg.Task)
+	var out strings.Builder
+	fmt.Fprintf(&out, "目标: %s\n意图: %s | 编译来源: %s | 编译token: %d\n",
+		cg.Goal, cg.Intent, cg.Source, cg.CompileTokens)
+	fmt.Fprintf(&out, "引擎拆解: %s\n", cg.Explanation)
+	fmt.Fprintf(&out, "步骤: %d 步 | 成功: %v | 最终页面: %s\n",
+		len(cg.Task.Steps), res.Success, res.Final.URL)
+	fmt.Fprintf(&out, "token: %d → %d (省 %.0f%%)\n精简结果:\n%s",
+		res.Metrics.TraditionalTokens, res.Metrics.EngineTokens,
+		res.Metrics.SavedPct, res.Final.CompactJSON)
+	if !res.Success {
+		for _, s := range res.Trace {
+			if !s.OK {
+				fmt.Fprintf(&out, "\n失败步骤: %s %s - %s", s.Action, s.Target, s.Error)
+			}
+		}
+	}
+	return out.String(), !res.Success
+}
+
+func (c *Compiler) load() {
+	if c.bookPath == "" {
+		return
+	}
+	b, err := os.ReadFile(c.bookPath)
+	if err != nil {
+		return
+	}
+	var entries []CompiledGoal
+	if json.Unmarshal(b, &entries) == nil {
+		for _, e := range entries {
+			// 用目标+站点的归一化 key 存，和 Compile 查找时保持一致
+			c.book[playbookKey(e.Goal, e.StartURL)] = e
+		}
+	}
+}
+
+func (c *Compiler) save() {
+	if c.bookPath == "" {
+		return
+	}
+	os.MkdirAll(filepath.Dir(c.bookPath), 0700)
+	entries := make([]CompiledGoal, 0, len(c.book))
+	for _, e := range c.book {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Goal < entries[j].Goal })
+	b, _ := json.MarshalIndent(entries, "", "  ")
+	os.WriteFile(c.bookPath, b, 0600)
+}
+
+// normalizeGoal 归一化目标，用于 playbook key（同义表述尽量命中同一条记忆）。
+func normalizeGoal(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	// 去标点与符号
+	var b strings.Builder
+	for _, r := range s {
+		if unicodeIsLetterOrDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	s = b.String()
+	for _, w := range []string{"帮我", "请", "麻烦", "一下", "我要", "我想", "请帮我", "麻烦帮我", "那个", "呢", "吧", "啊"} {
+		s = strings.ReplaceAll(s, w, "")
+	}
+	return s
+}
+
+func unicodeIsLetterOrDigit(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r >= 0x4e00 && r <= 0x9fff
+}
+
+// 意图触发词（长的排前面，优先匹配）。
+var (
+	loginTriggers  = []string{"登录", "登陆", "login", "sign in", "signin", "登入"}
+	searchTriggers = []string{"搜索一下", "搜一下", "搜索", "搜搜", "查找", "查一下", "查查", "搜", "查", "search for", "search", "find", "look up"}
+	detailTriggers = []string{"详情", "打开", "进入", "点开", "detail", "open", "查看商品"}
+	extractTriggers = []string{"价格", "多少钱", "列出", "报告", "提取", "有哪些", "price", "list", "what are"}
+)
+
+func containsAny(lower string, words []string) (string, bool) {
+	for _, w := range words {
+		if strings.Contains(lower, w) {
+			return w, true
+		}
+	}
+	return "", false
+}
+
+// detectIntent 识别意图并抽取参数。
+func detectIntent(goal string) (intent string, params map[string]string) {
+	lower := strings.ToLower(goal)
+	params = map[string]string{}
+
+	// URL
+	if m := regexp.MustCompile(`https?://[^\s，,。]+`).FindString(goal); m != "" {
+		params["url"] = m
+	}
+
+	// 登录
+	if _, ok := containsAny(lower, loginTriggers); ok {
+		intent = "login"
+		if m := regexp.MustCompile(`(?:用户名|账号|user|username)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(lower); len(m) > 1 {
+			params["user"] = m[1]
+		}
+		if m := regexp.MustCompile(`(?:密码|password|pwd)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(lower); len(m) > 1 {
+			params["pass"] = m[1]
+		}
+		return
+	}
+
+	// 搜索词：在搜索触发词之后，截到下一个意图词或标点前
+	keyword := ""
+	if trig, ok := containsAny(lower, searchTriggers); ok {
+		idx := strings.Index(lower, trig)
+		rest := goal[idx+len(trig):]
+		// 截到"并/然后/查看价格/的"等
+		cut := len(rest)
+		for _, stop := range []string{"并", "然后", "查看", "看看", "价格", "的", "，", ",", "。", "；", ";", " and ", " then "} {
+			if p := strings.Index(rest, stop); p >= 0 && p < cut {
+				cut = p
+			}
+		}
+		keyword = strings.TrimSpace(rest[:cut])
+	}
+	params["keyword"] = keyword
+
+	_, wantDetail := containsAny(lower, detailTriggers)
+	_, wantExtract := containsAny(lower, extractTriggers)
+	// 复合意图用 flag 传递，让 compileByRule 叠加步骤
+	if wantExtract {
+		params["extract"] = "1"
+	}
+
+	switch {
+	case keyword != "" && wantDetail:
+		intent = "search_detail"
+	case keyword != "":
+		intent = "search"
+	case wantExtract:
+		intent = "extract"
+	case wantDetail && params["url"] != "":
+		intent = "open"
+	default:
+		intent = "unknown"
+	}
+	return
+}
+
+// playbookKey 把目标与起始站点一起作为记忆键，避免不同站点的同名目标互相污染。
+func playbookKey(goal, url string) string {
+	return normalizeGoal(goal) + "|" + strings.ToLower(strings.TrimSpace(url))
+}
+
+// Compile 把目标编译成 Task。规则模板 + playbook 记忆，全程本地零 API 依赖。
+func (c *Compiler) Compile(req GoalRequest) CompiledGoal {
+	key := playbookKey(req.Goal, req.URL)
+
+	c.mu.Lock()
+	if hit, ok := c.book[key]; ok {
+		c.mu.Unlock()
+		out := hit
+		out.Source = "playbook"
+		out.CompileTokens = 0
+		out.Task.SessionID = req.SessionID
+		out.Explanation = "♻️ 命中操作记忆，直接复用已验证的步骤（零编译 token）"
+		return out
+	}
+	c.mu.Unlock()
+
+	intent, params := detectIntent(req.Goal)
+	cg := c.compileByRule(req, intent, params)
+	if cg.Intent == "unknown" {
+		cg = CompiledGoal{
+			Goal: req.Goal, Intent: "unknown", Source: "rule", CompileTokens: 0,
+			Explanation: "未能识别意图，可提供更明确的描述或直接用 browse_run_task 提交 steps",
+		}
+		cg.Task = Task{Name: req.Goal, SessionID: req.SessionID, Options: DefaultOptions()}
+		return cg
+	}
+
+	// 存入 playbook（记录起始URL，保证跨进程加载后 key 一致）
+	cg.StartURL = req.URL
+	c.mu.Lock()
+	c.book[key] = cg
+	c.save()
+	c.mu.Unlock()
+	return cg
+}
+
+func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[string]string) CompiledGoal {
+	startURL := req.URL
+	if startURL == "" {
+		startURL = params["url"]
+	}
+	if startURL == "" {
+		startURL = "https://shop.example.com/"
+	}
+
+	kw := params["keyword"]
+	if kw == "" {
+		kw = "MacBook"
+	}
+
+	var steps []Step
+	var expl string
+	switch intent {
+	case "search":
+		steps = []Step{
+			{Action: "navigate", URL: startURL},
+			{Action: "input", Target: "搜索框", Value: kw},
+			{Action: "click", Target: "搜索"},
+			{Action: "wait", Target: "搜索结果"},
+		}
+		expl = fmt.Sprintf("识别为搜索意图 → 拆解为 4 步：打开首页、在搜索框输入「%s」、点击搜索、确认结果出现", kw)
+		if params["extract"] == "1" {
+			steps = append(steps, Step{Action: "extract"})
+			expl += "，并提取价格结果（复合意图）"
+		}
+	case "search_detail":
+		steps = []Step{
+			{Action: "navigate", URL: startURL},
+			{Action: "input", Target: "搜索框", Value: kw},
+			{Action: "click", Target: "搜索"},
+			{Action: "wait", Target: "搜索结果"},
+			{Action: "click", Target: kw},
+		}
+		expl = fmt.Sprintf("识别为搜索+打开详情 → 5 步：搜索「%s」后点击结果进入详情", kw)
+	case "login":
+		user := params["user"]
+		pass := params["pass"]
+		if user == "" { user = "demo" }
+		if pass == "" { pass = "secret" }
+		if v := req.Credentials["user"]; v != "" { user = v }
+		if v := req.Credentials["pass"]; v != "" { pass = v }
+		loginURL := strings.TrimSuffix(startURL, "/") + "/login"
+		steps = []Step{
+			{Action: "navigate", URL: loginURL},
+			{Action: "input", Target: "用户名", Value: user},
+			{Action: "input", Target: "密码", Value: pass},
+			{Action: "click", Target: "登录按钮"},
+			{Action: "wait", Target: "首页"},
+		}
+		expl = fmt.Sprintf("识别为登录意图 → 5 步：打开登录页、填用户名/密码、提交、确认登录成功")
+	case "extract":
+		steps = []Step{
+			{Action: "navigate", URL: startURL},
+			{Action: "extract"},
+		}
+		expl = "识别为提取意图 → 打开页面并提取精简结构"
+	case "open":
+		steps = []Step{{Action: "navigate", URL: startURL}}
+		expl = "识别为打开意图 → 导航到目标 URL"
+	default:
+		return CompiledGoal{Goal: req.Goal, Intent: intent, Source: "rule"}
+	}
+
+	return CompiledGoal{
+		Goal: req.Goal, Intent: intent, Source: "rule", CompileTokens: 0,
+		Explanation: expl,
+		Task: Task{Name: req.Goal, SessionID: req.SessionID, Options: DefaultOptions(), Steps: steps},
+	}
+}

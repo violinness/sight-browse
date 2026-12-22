@@ -1,0 +1,281 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+var engine *Engine
+
+func usage() {
+	fmt.Println(`sight-browse - AI 浏览器执行引擎（单文件二进制，无需安装 Go/Node/Python）
+
+用法:
+  sight-browse init [--force]    首次安装：下载浏览器与驱动到本机缓存
+  sight-browse update [--force]  更新/修复浏览器运行时到当前版本
+  sight-browse status            查看浏览器运行时状态与缓存占用
+  sight-browse setup             自动配置 Claude/Cursor 等 MCP 客户端（一条命令搞定）
+  sight-browse login <url> [p]   有头登录站点并保存登录态到 profile（p 默认为 default）
+  sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
+  sight-browse serve             启动可视化面板 + REST API（默认端口 8080）
+  sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
+  sight-browse version           显示版本
+
+环境变量:
+  BF_PORT           serve 端口，默认 8080
+  BF_BROWSER        chromium（默认）/ firefox / webkit
+  BF_HEADED=1       显示浏览器窗口（默认无头）
+  BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
+  BF_SESSION        默认会话ID
+
+Agent 接入：在 MCP 客户端配置本可执行文件，command 指向 sight-browse，args 为 ["mcp"]`)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		return
+	}
+	switch os.Args[1] {
+	case "init":
+		cmdInit()
+	case "update":
+		cmdUpdate()
+	case "status":
+		cmdStatus()
+	case "setup":
+		cmdSetup()
+	case "login":
+		cmdLogin()
+	case "goal":
+		cmdGoal()
+	case "serve":
+		cmdServe()
+	case "mcp":
+		cmdMCP()
+	case "version":
+		fmt.Printf("sight-browse %s (single-binary, playwright-go %s)\n", appVersion, driverVersion)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		// 兼容旧用法：无子命令时默认 serve
+		if !strings.HasPrefix(os.Args[1], "-") {
+			fmt.Fprintln(os.Stderr, "未知命令:", os.Args[1])
+			usage()
+			os.Exit(1)
+		}
+		cmdServe()
+	}
+}
+
+func browserName() string {
+	b := os.Getenv("BF_BROWSER")
+	if b == "" {
+		return "chromium"
+	}
+	return b
+}
+
+// newEngine 按当前模式构造引擎。默认真实浏览器（PwGoDriver）。
+// 设置 BF_PROFILE 时启用持久化登录态。
+func newEngine() *Engine {
+	mode := os.Getenv("BF_MODE")
+	if mode == "model" {
+		return NewEngine(&MockDriver{})
+	}
+	profile := os.Getenv("BF_PROFILE")
+	d := &PwGoDriver{}
+	if profile != "" {
+		d.profile = profile
+		d.persist = true
+	}
+	return NewEngine(d)
+}
+
+func cmdServe() {
+	engine = newEngine()
+	port := envOr("BF_PORT", "8080")
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", handleHealth)
+	mux.HandleFunc("/api/presets", handlePresets)
+	mux.HandleFunc("/api/task", handleTask)
+	mux.HandleFunc("/api/goal", handleGoal)
+	mux.HandleFunc("/api/compare", handleCompare)
+	mux.HandleFunc("/api/snapshot", handleSnapshot)
+	mux.HandleFunc("/api/close", handleClose)
+	mux.HandleFunc("/", handleStatic)
+
+	printUsageNotice()
+	fmt.Printf("sight-browse 已启动  http://localhost:%s/  (浏览器模式: %s)\n", port, browserName())
+	if err := http.ListenAndServe(":"+port, withCORS(mux)); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, runtimeHealth())
+}
+
+func handlePresets(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, Presets())
+}
+
+func handleTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var task Task
+	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if task.ID == "" {
+		task.ID = hashString(mustJSON(task) + fmt.Sprint(len(task.Steps)))
+	}
+	writeJSON(w, engine.Execute(task))
+}
+
+// handleGoal 接收一句话目标，编译并执行。
+func handleGoal(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req GoalRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	cg := globalCompiler.Compile(req)
+	if cg.Intent == "unknown" {
+		writeJSON(w, map[string]interface{}{"ok": false, "error": cg.Explanation, "compiled": cg})
+		return
+	}
+	res := engine.Execute(cg.Task)
+	writeJSON(w, map[string]interface{}{
+		"ok": res.Success, "compiled": cg, "result": res,
+	})
+}
+
+// cmdGoal CLI：sight-browse goal "<目标>" [url] [session]
+func cmdGoal() {
+	if len(os.Args) < 3 {
+		fmt.Println("用法: sight-browse goal \"<目标>\" [url] [session]")
+		fmt.Println("例:   sight-browse goal \"搜索 MacBook 并列出价格\"")
+		return
+	}
+	goal := os.Args[2]
+	url, sid := "", "cli"
+	if len(os.Args) > 3 && !strings.HasPrefix(os.Args[3], "-") {
+		url = os.Args[3]
+	}
+	if len(os.Args) > 4 {
+		sid = os.Args[4]
+	}
+	eng := newEngine()
+	out, isErr := runGoal(GoalRequest{Goal: goal, URL: url, SessionID: sid}, eng)
+	fmt.Println(out)
+	if d, ok := eng.driver.(*PwGoDriver); ok {
+		d.Close()
+	}
+	if isErr {
+		os.Exit(1)
+	}
+}
+
+func handleCompare(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var task Task
+	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, engine.Compare(task))
+}
+
+// handleSnapshot 返回当前会话的精简页面（agent 观察用）。
+func handleSnapshot(w http.ResponseWriter, r *http.Request) {
+	sid := r.URL.Query().Get("session_id")
+	if sid == "" {
+		sid = envOr("BF_SESSION", "default")
+	}
+	sess := engine.session(sid)
+	if sess.page == nil {
+		writeJSON(w, map[string]interface{}{"ok": false, "error": "会话尚无页面，请先 navigate"})
+		return
+	}
+	snap := engine.driver.Snapshot(sess.page, true)
+	writeJSON(w, map[string]interface{}{"ok": true, "url": snap.URL, "snapshot": snap.CompactJSON})
+}
+
+func handleClose(w http.ResponseWriter, r *http.Request) {
+	if d, ok := engine.driver.(*PwGoDriver); ok {
+		d.Close()
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleStatic 服务前端面板与测试页面。
+func handleStatic(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if path == "/" {
+		path = "/index.html"
+	}
+	clean := filepath.Clean(strings.TrimPrefix(path, "/"))
+	if strings.HasPrefix(clean, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	exeDir, _ := os.Executable()
+	dir := filepath.Dir(exeDir)
+	candidates := []string{
+		filepath.Join(dir, "web", clean),
+		filepath.Join(dir, "..", "web", clean),
+		filepath.Join("web", clean),
+		filepath.Join("..", "web", clean),
+		filepath.Join("..", clean),
+		filepath.Join(clean),
+	}
+	for _, p := range candidates {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			http.ServeFile(w, r, p)
+			return
+		}
+	}
+	http.NotFound(w, r)
+}

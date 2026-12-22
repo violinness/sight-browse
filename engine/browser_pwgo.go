@@ -1,0 +1,279 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/mxschmitt/playwright-go"
+)
+
+// PwGoDriver 用 playwright-go 直接驱动 Chromium，无需外部 Node 进程。
+// 这是"零依赖单文件"方案的核心：编译进二进制，运行时只需浏览器（init 自动下载）。
+type PwGoDriver struct {
+	pw        *playwright.Playwright
+	context   playwright.BrowserContext
+	page      playwright.Page
+	mu        sync.Mutex
+	started   bool
+	profile   string // 持久化 profile 名，登录态存于此目录
+	persist   bool   // 是否用持久化上下文（保存登录态）
+}
+
+// profileDir 返回 profile 存储目录。
+func profileDir(name string) (string, error) {
+	if name == "" {
+		name = "default"
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".sight-browse", "profiles")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// profileStateFile 返回某个 profile 的登录态文件路径。
+func profileStateFile(name string) (string, error) {
+	dir, err := profileDir(name)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name+".json"), nil
+}
+
+// EnsureStarted 惰性启动浏览器（首次使用时）。
+func (d *PwGoDriver) EnsureStarted() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.started && d.page != nil {
+		return nil
+	}
+	pw, err := playwright.Run()
+	if err != nil {
+		return fmt.Errorf("启动 playwright: %w", err)
+	}
+	headed := os.Getenv("BF_HEADED") == "1"
+
+	browser, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
+		Headless: playwright.Bool(!headed),
+	})
+	if err != nil {
+		pw.Stop()
+		return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
+	}
+
+	ctxOpts := playwright.BrowserNewContextOptions{}
+	if d.persist {
+		// 加载登录态（cookies + localStorage）
+		if stateFile, err := profileStateFile(d.profile); err == nil {
+			if _, statErr := os.Stat(stateFile); statErr == nil {
+				ctxOpts.StorageStatePath = playwright.String(stateFile)
+			}
+		}
+	}
+	ctx, err := browser.NewContext(ctxOpts)
+	if err != nil {
+		browser.Close()
+		pw.Stop()
+		return err
+	}
+	page, err := ctx.NewPage()
+	if err != nil {
+		ctx.Close()
+		browser.Close()
+		pw.Stop()
+		return err
+	}
+	d.pw, d.context, d.page, d.started = pw, ctx, page, true
+	return nil
+}
+
+// Close 释放浏览器资源（持久化 profile 的数据已自动落盘）。
+func (d *PwGoDriver) Close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.context != nil {
+		d.context.Close()
+	}
+	if d.pw != nil {
+		d.pw.Stop()
+	}
+	d.started = false
+}
+
+// 把演示域名映射到本地测试站；其他 URL 原样访问。
+func mapURLForPW(url string) string {
+	if !strings.Contains(url, "shop.example.com") {
+		return url
+	}
+	const base = "http://127.0.0.1:8080/testpages/shop.html"
+	// 简化：演示站直接用本地页面，保留查询串
+	if i := strings.Index(url, "?"); i >= 0 {
+		return base + url[i:]
+	}
+	return base
+}
+
+func (d *PwGoDriver) Navigate(url string) (*Page, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	target := url
+	// 演示域名映射仅用于本地 demo；生产直接用真实 URL
+	if strings.Contains(target, "shop.example.com") {
+		target = mapURLForPW(target)
+	}
+	waitUntil := playwright.WaitUntilState("domcontentloaded")
+	if _, err := d.page.Goto(target, playwright.PageGotoOptions{
+		WaitUntil: &waitUntil,
+	}); err != nil {
+		return nil, err
+	}
+	return d.buildPage()
+}
+
+// buildPage 从真实 DOM 提取交互元素（DOM 精简），转成统一 Node 模型。
+func (d *PwGoDriver) buildPage() (*Page, error) {
+	url := d.page.URL()
+	title, _ := d.page.Title()
+	js := `() => {
+		const re = /noise|ad|advert|recommend|footer|推荐|广告/i;
+		const sel = 'a,button,input,h1,h2,h3,[role],textarea,select';
+		const out = [];
+		document.querySelectorAll(sel).forEach((n) => {
+			const cs = getComputedStyle(n);
+			if (cs.display === 'none' || cs.visibility === 'hidden') return;
+			const tag = n.tagName.toLowerCase();
+			let role = n.getAttribute('role') || '';
+			if (!role) {
+				if (tag === 'a') role = 'link';
+				else if (tag === 'button') role = 'button';
+				else if (tag === 'h1'||tag === 'h2'||tag === 'h3') role = 'heading';
+				else if (tag === 'input'||tag === 'textarea') role = n.type === 'number' ? 'spinbutton' : 'textbox';
+				else if (tag === 'select') role = 'combobox';
+			}
+			out.push({
+				tag, role,
+				name: n.getAttribute('aria-label') || (n.getAttribute('placeholder')||'') || (n.textContent||'').trim().slice(0,60),
+				text: (n.textContent||'').trim().slice(0,100),
+				placeholder: n.getAttribute('placeholder')||'',
+				type: n.getAttribute('type')||'',
+				href: n.getAttribute('href')||'',
+				visible: true, enabled: !n.disabled,
+				noise: re.test(String(n.className||'')),
+			});
+		});
+		return out;
+	}`
+	raw, err := d.page.Evaluate(js)
+	if err != nil {
+		return nil, err
+	}
+	nodes := []*Node{}
+	if arr, ok := raw.([]interface{}); ok {
+		for _, item := range arr {
+			m, ok := item.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			nodes = append(nodes, &Node{
+				ID:          fmt.Sprintf("n%d", len(nodes)),
+				Tag:         str(m, "tag"),
+				Role:        str(m, "role"),
+				Name:        str(m, "name"),
+				Text:        str(m, "text"),
+				Placeholder: str(m, "placeholder"),
+				Type:        str(m, "type"),
+				Href:        str(m, "href"),
+				Visible:     boolean(m, "visible"),
+				Enabled:     boolean(m, "enabled"),
+				Noise:       boolean(m, "noise"),
+			})
+		}
+	}
+	return &Page{URL: url, Title: title, Nodes: nodes}, nil
+}
+
+func str(m map[string]interface{}, k string) string {
+	if v, ok := m[k].(string); ok {
+		return v
+	}
+	return ""
+}
+func boolean(m map[string]interface{}, k string) bool {
+	v, _ := m[k].(bool)
+	return v
+}
+
+// Find 语义定位：placeholder → name → 文本 → 模糊，与内置模型共享 same 逻辑。
+func (d *PwGoDriver) Find(page *Page, target, selector string, smart bool) (*Node, *LocateInfo, error) {
+	return (&MockDriver{}).Find(page, target, selector, smart)
+}
+
+func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var loc playwright.Locator
+	if node.Placeholder != "" {
+		loc = d.page.GetByPlaceholder(node.Placeholder).First()
+	} else if node.Name != "" {
+		role := playwright.AriaRole(roleString(node.Role))
+		loc = d.page.GetByRole(role, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+	} else {
+		return fmt.Errorf("无法定位输入框 %q", node.Name)
+	}
+	if err := loc.Fill(value); err != nil {
+		return err
+	}
+	node.Text = value
+	return nil
+}
+
+func roleString(role string) string {
+	if role == "" {
+		return "textbox"
+	}
+	return role
+}
+
+func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*Page, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var loc playwright.Locator
+	switch node.Role {
+	case "button":
+		loc = d.page.GetByRole(*playwright.AriaRoleButton, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+	case "link":
+		loc = d.page.GetByRole(*playwright.AriaRoleLink, playwright.PageGetByRoleOptions{Name: node.Name}).First()
+	default:
+		loc = d.page.GetByText(node.Name, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
+	}
+	if err := loc.Click(); err != nil {
+		return nil, err
+	}
+	d.page.WaitForTimeout(150)
+	return d.buildPage()
+}
+
+func (d *PwGoDriver) Wait(page *Page, target string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	loc := d.page.GetByText(target, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
+	_, err := loc.Count()
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
+	return (&MockDriver{}).Snapshot(page, compact)
+}

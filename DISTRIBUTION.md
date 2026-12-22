@@ -1,0 +1,264 @@
+# sight-browse — 给 AI Agent 用的浏览器执行引擎
+
+一个**单文件**浏览器执行引擎。让 AI 一次提交任务，引擎批量完成整套浏览器操作，只回传精简结果。
+
+- **免装运行时**：单个可执行文件，对方无需安装 Go / Node / Python（首次 `init` 需下载 Chromium）
+- **跨平台**：macOS（Apple 芯片 + Intel）、Windows、Linux 各一个文件
+- **MCP 原生**：Claude / Cursor / 各类 Agent 配置即用
+- **省 Token**：DOM 精简 + 语义定位 + 批量执行，实测净省 45%～69%
+
+> **许可提示**：本项目为公开源码（Source-Available），非开源，仓库只读不收 PR。
+> 仅限个人学习、自有系统与已授权站点使用；禁止未授权采集、绕过风控与未经许可的商用。
+> 详情见 [LICENSE](./LICENSE)。本软件不提供反检测能力，使用者自负合规责任。
+
+---
+
+## 一、快速开始（使用者）
+
+### 1. 下载对应平台的文件
+
+| 平台 | 文件 |
+|---|---|
+| Mac（Apple M 系列） | `sight-browse-mac-arm64` |
+| Mac（Intel） | `sight-browse-mac-intel` |
+| Windows | `sight-browse-windows.exe` |
+| Linux | `sight-browse-linux` |
+
+把它放到一个目录，例如 `~/sight-browse/`（Windows: `C:\sight-browse\`），按需改名：
+- Mac/Linux: `mv sight-browse-mac-arm64 sight-browse && chmod +x sight-browse`
+- Windows: 重命名 `sight-browse-windows.exe` 为 `sight-browse.exe`
+
+### 2. 首次初始化（只需一次）
+
+```bash
+./sight-browse init
+```
+
+这会自动下载一个 Chromium 到本机缓存（约 150MB，仅一次）。**不需要装 Node/Go。**
+
+### 3. 一键配置 Agent（推荐）
+
+```bash
+./sight-browse setup
+```
+
+自动探测并配置 Claude Desktop / Cursor / Windsurf，无需手动改 JSON。完成后重启 Agent 即可。
+
+### 4. 需要登录的站点（可选）
+
+```bash
+./sight-browse login https://your-site.com work   # 有头弹窗，手动登录一次
+```
+
+登录态加密保存到本地 profile。之后让 Agent 用同一 profile，就自动带上登录态：
+```bash
+BF_PROFILE=work ./sight-browse mcp    # 或 serve
+```
+
+### 5. 选一种用法
+
+**用法 A：给 Agent 用（MCP，推荐）** — 见第三节配置。
+
+**用法 B：自己测试 / 看面板**
+```bash
+./sight-browse serve
+# 打开 http://localhost:8080/
+```
+
+---
+
+## 二、三种运行模式
+
+```
+sight-browse init [--force]    首次下载浏览器与驱动；已就绪时自动跳过
+sight-browse update [--force]  更新/修复运行时到当前二进制绑定的版本
+sight-browse status            查看驱动/浏览器版本、就绪状态与缓存占用
+sight-browse setup             一键配置 Claude/Cursor/Windsurf 的 MCP（免改 JSON）
+sight-browse login <url> [p]   有头登录站点并保存登录态到 profile p
+sight-browse goal "<目标>"      一句话目标，引擎自动翻译步骤并执行（最省 token）
+sight-browse serve             启动面板 + REST API（调试/集成用）
+sight-browse mcp               启动 MCP server（给 Agent 调用）
+sight-browse version           显示程序版本与驱动版本
+```
+
+**浏览器内核不是内置的**：12MB 二进制只含引擎与驱动，首次 `init` 会从 Playwright 下载 Chromium（约 300MB+）到系统缓存；下载后完全离线可用。`update` 补齐/修复到当前二进制绑定的版本；要升级到更新的 Chromium 版本，需同步升级 sight-browse 二进制（版本绑定保证各机器行为一致）。若官方 CDN 下载失败，会自动切换国内镜像重试；也可通过 `PLAYWRIGHT_DOWNLOAD_HOST` 手动指定源。
+
+环境变量：
+- `BF_PORT`：serve 端口，默认 8080
+- `BF_PROFILE`：使用哪个登录态 profile（与 login 时的名字一致，agent 自动带登录态）
+- `BF_HEADED=1`：显示浏览器窗口（默认无头）
+- `BF_MODE=model`：用内置模拟页面（不启动真浏览器，仅本地演示用）
+- `BF_BROWSER`：chromium/firefox/webkit
+- `PLAYWRIGHT_DOWNLOAD_HOST`：自定义浏览器下载镜像
+
+---
+
+## 三、接入 Agent（MCP 配置）
+
+### Claude Desktop
+
+配置文件位置：
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+
+```json
+{
+  "mcpServers": {
+    "sight-browse": {
+      "command": "/绝对路径/sight-browse",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Windows 示例：
+```json
+{
+  "mcpServers": {
+    "sight-browse": {
+      "command": "C:\\sight-browse\\sight-browse.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### Cursor
+
+`Settings → MCP → Add new MCP server`，类型选 `command`，填入：
+- Command: `/绝对路径/sight-browse`
+- Args: `mcp`
+
+### 其他支持 MCP 的 Agent
+
+通用配置：command 指向二进制，args 为 `["mcp"]`，走 stdio 协议。
+
+配置完成后重启 Agent，它会发现以下工具：
+
+| 工具 | 用途 |
+|---|---|
+| `browse_goal` | **最省 token，首选**：一句自然语言目标，引擎自动翻译成步骤并执行。相同目标二次命中操作记忆，零编译 token |
+| `browse_run_task` | 一次提交多步骤任务，批量执行（goal 不适用时手写 steps） |
+| `browse_navigate` | 打开 URL 并返回精简页面 |
+| `browse_snapshot` | 返回当前页面精简结构（低 token） |
+| `browse_click` | 按语义名称点击 |
+| `browse_input` | 按语义名称/placeholder 输入 |
+| `browse_login_status` | 查询当前登录态 profile 是否已保存 |
+
+---
+
+## 四、给 Agent 的任务格式
+
+### 首选：`browse_goal`（一句话目标，引擎自动翻译）
+
+Agent 只需传一句自然语言，不用写步骤：
+
+```json
+{"goal": "搜索 MacBook 并列出价格", "session_id": "可选"}
+```
+
+支持的意图：搜索 / 搜索并提取价格 / 搜索并打开详情 / 登录（"登录，用户名 X 密码 Y"）/ 提取信息 / 打开 URL。
+引擎会识别意图、自动拆解成步骤、执行并回传精简结果，返回里的 `引擎拆解` 字段说明翻译结果。**相同目标第二次会命中操作记忆（编译 token = 0）**。
+
+### 进阶：`browse_run_task`（手写 steps，goal 不适用时）
+
+```json
+{
+  "task": "搜索商品",
+  "session_id": "可选，跨调用保持登录态",
+  "steps": [
+    {"action": "navigate", "url": "https://example.com"},
+    {"action": "input", "target": "搜索框", "value": "MacBook"},
+    {"action": "click", "target": "搜索按钮"},
+    {"action": "wait", "target": "搜索结果"}
+  ]
+}
+```
+
+`target` 用**语义名称**（元素文字、placeholder、aria-label），不用 CSS 选择器。`action` 支持：`navigate` / `input` / `click` / `wait` / `scroll` / `extract`。
+
+**session_id 的作用**：同一个 id 的多轮调用共享页面状态和登录态，适合需要登录、多步填表的场景。
+
+---
+
+## 五、REST API（给开发者/其他语言）
+
+```bash
+# 一句话目标（推荐，引擎自动翻译）
+curl -X POST http://localhost:8080/api/goal \
+  -H 'Content-Type: application/json' \
+  -d '{"goal":"搜索 MacBook 并列出价格"}'
+
+# 手写 steps 执行任务
+curl -X POST http://localhost:8080/api/task \
+  -H 'Content-Type: application/json' \
+  -d '{"task":"搜索","steps":[{"action":"navigate","url":"https://example.com"}]}'
+
+# 当前会话页面快照
+curl 'http://localhost:8080/api/snapshot?session_id=xxx'
+
+# 效果对比数据
+curl -X POST http://localhost:8080/api/compare \
+  -H 'Content-Type: application/json' -d '{...}'
+
+# 预设任务列表
+curl http://localhost:8080/api/presets
+```
+
+---
+
+## 六、它解决了什么
+
+传统方式：AI 每步都收到完整页面，逐步点击，轮次多、Token 高。
+
+这个引擎：
+- **目标级接口（L3）**：AI 只说一句"搜索 MacBook 并列出价格"，引擎自动翻译成步骤；相同目标二次命中操作记忆，编译 token 归零
+- **批量执行**：一次提交 N 步，引擎跑完，交互轮次 N→1
+- **DOM 精简**：只回交互元素，节点数 192→8
+- **语义定位**：用"搜索框"而非 HTML 路径找元素，失败自动换策略
+- **增量更新**：页面没变化就不重复返回整棵树
+- **失败恢复**：超时重试、多策略定位、返回明确错误
+
+同类任务的实测：净省 **45%～69%**，步骤越多收益越大。
+
+---
+
+## 七、常见问题
+
+**Q: 必须联网吗？**
+首次 `init` 需要联网下载浏览器。之后完全离线可用。
+
+**Q: 浏览器窗口看不见？**
+默认无头。设 `BF_HEADED=1` 可显示窗口（调试用）。
+
+**Q: 支持哪些网站？**
+所有网站。真正用真实 Chromium 渲染任意 URL。`shop.example.com` 是内置的测试演示站，会映射到本地测试页。
+
+**Q: 和 Playwright MCP 有什么区别？**
+Playwright MCP 每步交互；本引擎一次提交批量执行 + DOM 精简，Token 更低。底层同样是真 Chromium。
+
+**Q: 需要登录的网站怎么办？**
+先用 `sight-browse login <url> [profile]` 有头登录一次，登录态存到本地。之后启动 Agent 时设 `BF_PROFILE=<profile>`，任务自动带上登录态。Agent 也可调用 `browse_login_status` 确认。
+
+**Q: 登录态安全吗？**
+登录态（cookies/localStorage）存在 `~/.sight-browse/profiles/`，文件权限 0600（仅本人可读），不上传、不联网。
+
+**Q: 数据会上传吗？**
+不会。所有操作在本机浏览器完成，无外部服务。
+
+---
+
+## 八、开发者：从源码构建
+
+```bash
+cd engine
+go build -o sight-browse .
+
+# 交叉编译
+GOOS=darwin GOARCH=arm64 go build -o ../dist/sight-browse-mac-arm64 .
+GOOS=windows GOARCH=amd64 go build -o ../dist/sight-browse-windows.exe .
+GOOS=linux GOARCH=amd64 go build -o ../dist/sight-browse-linux .
+```
+
+技术栈：Go + playwright-go（Playwright 官方 Go 绑定），无 Node 运行时依赖。

@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""
+sight-browse Skill 桥接脚本。
+
+封装对本地 sight-browse 二进制的调用，让 agent 无需了解 MCP 协议细节。
+用法：
+  sight.py find                          # 探测 sight-browse 二进制位置
+  sight.py goal '<自然语言目标>' [session] # 一句话目标，引擎自动翻译执行（最省 token，推荐）
+  sight.py run '<task-json>'             # 执行一个批量任务（需自己写 steps）
+  sight.py run-file <json文件>            # 从文件读任务
+  sight.py navigate <url> [session]      # 打开页面并返回精简结构
+  sight.py snapshot [session]            # 当前页面精简结构
+  sight.py click <语义目标> [session]     # 点击
+  sight.py input <目标> <值> [session]    # 输入
+  sight.py login-status                  # 查询登录态
+  sight.py setup                          # 配置 MCP 客户端
+
+所有命令输出 JSON 到 stdout（便于 agent 解析）。
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SERVE_URL = os.environ.get("SIGHT_BROWSE_URL") or os.environ.get("BROWSEFORGE_URL") or "http://127.0.0.1:8080"
+
+# 二进制查找顺序：环境变量 → PATH → 常见安装位置
+COMMON_PATHS = [
+    os.path.expanduser("~/.local/bin/sight-browse"),
+    "/usr/local/bin/sight-browse",
+    os.path.expanduser("~/sight-browse/sight-browse"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "sight-browse", "sight-browse.exe"),
+]
+
+
+def find_binary():
+    """返回 sight-browse 二进制绝对路径，找不到返回 None。"""
+    env = os.environ.get("SIGHT_BROWSE_BIN") or os.environ.get("BROWSEFORGE_BIN")
+    if env and os.path.isfile(env):
+        return env
+    found = shutil.which("sight-browse")
+    if found:
+        return os.path.abspath(found)
+    for p in COMMON_PATHS:
+        if p and os.path.isfile(p):
+            return os.path.abspath(p)
+    return None
+
+
+class MCPClient:
+    """轻量 MCP stdio 客户端：启动 sight-browse mcp，发 JSON-RPC。"""
+
+    def __init__(self, binary, env_extra=None):
+        env = os.environ.copy()
+        if env_extra:
+            env.update(env_extra)
+        self.proc = subprocess.Popen(
+            [binary, "mcp"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, env=env, bufsize=1,
+        )
+        self.req_id = 0
+
+    def call(self, method, params=None):
+        self.req_id += 1
+        req = {"jsonrpc": "2.0", "id": self.req_id, "method": method}
+        if params is not None:
+            req["params"] = params
+        self.proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
+        self.proc.stdin.flush()
+        while True:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError("sight-browse 无响应（可能未运行 init）")
+            try:
+                resp = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if resp.get("id") == self.req_id:
+                return resp
+
+    def tool(self, name, arguments):
+        resp = self.call("tools/call", {"name": name, "arguments": arguments})
+        if "error" in resp:
+            return {"ok": False, "error": resp["error"]}
+        content = resp.get("result", {}).get("content", [])
+        text = content[0].get("text", "") if content else ""
+        is_err = resp.get("result", {}).get("isError", False)
+        return {"ok": not is_err, "text": text}
+
+    def close(self):
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=3)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+
+
+def serve_alive():
+    """检测常驻 serve 是否在运行。"""
+    try:
+        with urllib.request.urlopen(SERVE_URL + "/api/health", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def rest_task(task):
+    """通过常驻 serve 执行任务（会话状态在 serve 进程内保持）。"""
+    req = urllib.request.Request(
+        SERVE_URL + "/api/task",
+        data=json.dumps(task, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def rest_snapshot(session):
+    qs = urllib.parse.urlencode({"session_id": session})
+    with urllib.request.urlopen(SERVE_URL + "/api/snapshot?" + qs, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def ensure_serve(binary):
+    """若 serve 未运行，后台启动它（单步交互需要常驻进程保持会话）。"""
+    if serve_alive():
+        return True
+    try:
+        subprocess.Popen([binary, "serve"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        import time
+        for _ in range(20):
+            time.sleep(0.5)
+            if serve_alive():
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def out(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv:
+        out({"ok": False, "error": "缺少命令。运行 sight.py --help 查看用法。"})
+        return
+
+    cmd = argv[0]
+    binary = find_binary()
+
+    # find 命令不依赖二进制运行
+    if cmd == "find":
+        out({"ok": binary is not None, "binary": binary})
+        return
+
+    if cmd == "setup":
+        if not binary:
+            out({"ok": False, "error": "未找到 sight-browse，请先安装软件并运行 sight-browse init"})
+            return
+        r = subprocess.run([binary, "setup"], capture_output=True, text=True)
+        out({"ok": r.returncode == 0, "output": r.stdout + r.stderr})
+        return
+
+    if not binary:
+        out({"ok": False, "error": "未找到 sight-browse 二进制。请先安装软件并运行 sight-browse init。设置 SIGHT_BROWSE_BIN 可指定路径。"})
+        return
+
+    # 单步交互命令走常驻 serve 的 REST（会话状态跨命令保持）
+    if cmd in ("navigate", "snapshot", "click", "input"):
+        if not ensure_serve(binary):
+            out({"ok": False, "error": "无法启动 sight-browse serve（单步交互需要它保持会话）"})
+            return
+        try:
+            sid = argv[2] if cmd == "navigate" and len(argv) > 2 else \
+                  (argv[3] if cmd == "input" and len(argv) > 3 else
+                   (argv[2] if cmd == "click" and len(argv) > 2 else
+                    (argv[1] if cmd == "snapshot" and len(argv) > 1 else "default")))
+            if cmd == "navigate":
+                res = rest_task({"task": "navigate", "session_id": sid,
+                                 "steps": [{"action": "navigate", "url": argv[1]}],
+                                 "options": {"compact_dom": True}})
+                out({"ok": res.get("success", False), "text": "已打开: " + res.get("final", {}).get("url", "") + "\n精简结构:\n" + res.get("final", {}).get("compact_json", "")})
+            elif cmd == "snapshot":
+                res = rest_snapshot(sid)
+                out({"ok": res.get("ok", False), "text": (res.get("snapshot") or res.get("error", ""))})
+            elif cmd == "click":
+                res = rest_task({"task": "click", "session_id": sid,
+                                 "steps": [{"action": "click", "target": argv[1]}],
+                                 "options": {"compact_dom": True}})
+                out({"ok": res.get("success", False), "text": "已点击: " + argv[1] + " -> " + res.get("final", {}).get("url", "")})
+            elif cmd == "input":
+                res = rest_task({"task": "input", "session_id": sid,
+                                 "steps": [{"action": "input", "target": argv[1], "value": argv[2]}],
+                                 "options": {"compact_dom": True}})
+                out({"ok": res.get("success", False), "text": "已输入: " + argv[1]})
+        except Exception as e:
+            out({"ok": False, "error": str(e)})
+        return
+
+    # 批量任务与状态查询走 MCP（一次性进程）
+    client = MCPClient(binary)
+    try:
+        if cmd == "goal":
+            # 一句话目标：让引擎自动翻译成步骤（最省 token）
+            goal_text = argv[1] if len(argv) > 1 else ""
+            sid = argv[2] if len(argv) > 2 else "default"
+            if not goal_text:
+                out({"ok": False, "error": "缺少目标描述。例: sight.py goal '搜索 MacBook 并列出价格'"})
+                return
+            r = client.tool("browse_goal", {"goal": goal_text, "session_id": sid})
+        elif cmd == "run":
+            task = json.loads(argv[1]) if len(argv) > 1 else {}
+            r = client.tool("browse_run_task", task)
+        elif cmd == "run-file":
+            with open(argv[1], encoding="utf-8") as f:
+                task = json.load(f)
+            r = client.tool("browse_run_task", task)
+        elif cmd == "login-status":
+            r = client.tool("browse_login_status", {})
+        else:
+            out({"ok": False, "error": "未知命令: " + cmd})
+            return
+        out(r)
+    finally:
+        client.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,295 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// cmdMCP 启动 stdio MCP server。Claude/Cursor 等 Agent 通过它调用浏览器。
+func cmdMCP() {
+	engine = newEngine()
+	printUsageNotice()
+	fmt.Fprintln(os.Stderr, "sight-browse MCP server 已启动（stdio）")
+
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 1024*1024), 8*1024*1024)
+	writer := bufio.NewWriter(os.Stdout)
+	defer writer.Flush()
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req mcpRequest
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			mcpWrite(writer, mcpResponse{JSONRPC: "2.0", ID: req.ID,
+				Error: &mcpError{Code: -32700, Message: "parse error"}})
+			continue
+		}
+		resp := handleMCP(req)
+		mcpWrite(writer, resp)
+	}
+}
+
+func mcpWrite(w *bufio.Writer, resp mcpResponse) {
+	b, _ := json.Marshal(resp)
+	w.Write(b)
+	w.WriteByte('\n')
+	w.Flush()
+}
+
+type mcpRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      interface{}     `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type mcpResponse struct {
+	JSONRPC string      `json:"jsonrpc"`
+	ID      interface{} `json:"id"`
+	Result  interface{} `json:"result,omitempty"`
+	Error   *mcpError   `json:"error,omitempty"`
+}
+
+type mcpError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// ---- MCP 工具定义 ----
+
+type mcpTool struct {
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	InputSchema interface{} `json:"inputSchema"`
+}
+
+var mcpTools = []mcpTool{
+	{
+		Name: "browse_goal",
+		Description: "【最省token，推荐】用一句自然语言描述目标，引擎自动翻译成步骤并批量执行。支持搜索、登录、打开详情、提取信息等。例：'搜索 MacBook 并列出价格'、'登录，用户名 demo 密码 secret'。相同目标第二次会命中操作记忆，零编译token。只需传 goal，不用写 steps。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"goal":       map[string]interface{}{"type": "string", "description": "自然语言目标，如 搜索 MacBook 并列出价格"},
+				"url":        map[string]interface{}{"type": "string", "description": "可选：起始URL，默认内置演示站"},
+				"session_id": map[string]interface{}{"type": "string", "description": "会话ID"},
+			},
+			"required": []string{"goal"},
+		},
+	},
+	{
+		Name: "browse_run_task",
+		Description: "一次提交多步骤浏览器任务，引擎批量执行后返回精简结果。支持 navigate/input/click/wait/scroll/extract。AI 一次调用完成整套操作，显著降低 token 消耗。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"task": map[string]interface{}{"type": "string", "description": "任务名称"},
+				"steps": map[string]interface{}{
+					"type": "array", "description": "操作步骤",
+					"items": map[string]interface{}{
+						"type": "object",
+						"properties": map[string]interface{}{
+							"action": map[string]interface{}{"type": "string", "enum": []string{"navigate", "input", "click", "wait", "scroll", "extract"}},
+							"url": map[string]interface{}{"type": "string", "description": "navigate 的目标 URL"},
+							"target": map[string]interface{}{"type": "string", "description": "语义目标，如 搜索框 / 登录按钮"},
+							"value": map[string]interface{}{"type": "string", "description": "input 的输入值"},
+						},
+						"required": []string{"action"},
+					},
+				},
+				"session_id": map[string]interface{}{"type": "string", "description": "会话ID，跨调用保持页面与登录态"},
+			},
+			"required": []string{"task", "steps"},
+		},
+	},
+	{
+		Name: "browse_navigate",
+		Description: "打开一个 URL 并返回精简页面结构。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"url":        map[string]interface{}{"type": "string"},
+				"session_id": map[string]interface{}{"type": "string"},
+			},
+			"required": []string{"url"},
+		},
+	},
+	{
+		Name: "browse_snapshot",
+		Description: "返回当前页面的精简可访问性结构（只含交互元素，低 token）。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"session_id": map[string]interface{}{"type": "string"},
+			},
+		},
+	},
+	{
+		Name: "browse_click",
+		Description: "按语义名称点击按钮或链接。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"target":     map[string]interface{}{"type": "string", "description": "元素名称，如 登录"},
+				"session_id": map[string]interface{}{"type": "string"},
+			},
+			"required": []string{"target"},
+		},
+	},
+	{
+		Name: "browse_input",
+		Description: "按语义名称或 placeholder 向输入框填值。",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"target":     map[string]interface{}{"type": "string", "description": "输入框名称或 placeholder"},
+				"value":      map[string]interface{}{"type": "string"},
+				"session_id": map[string]interface{}{"type": "string"},
+			},
+			"required": []string{"target", "value"},
+		},
+	},
+	{
+		Name: "browse_login_status",
+		Description: "查询当前使用的登录态 profile 及其是否已保存登录态。操作需要登录的站点前可先调用。",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+	},
+}
+
+func handleMCP(req mcpRequest) mcpResponse {
+	base := mcpResponse{JSONRPC: "2.0", ID: req.ID}
+	switch req.Method {
+	case "initialize":
+		base.Result = map[string]interface{}{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]interface{}{"tools": map[string]interface{}{}},
+			"serverInfo":      map[string]interface{}{"name": "sight-browse", "version": appVersion},
+		}
+	case "notifications/initialized":
+		// 无 id 通知，不返回响应（调用方会忽略）
+		base.Result = map[string]interface{}{}
+	case "tools/list":
+		base.Result = map[string]interface{}{"tools": mcpTools}
+	case "tools/call":
+		var p struct {
+			Name      string                 `json:"name"`
+			Arguments map[string]interface{} `json:"arguments"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		text, isErr := executeMCPTool(p.Name, p.Arguments)
+		base.Result = map[string]interface{}{
+			"content": []map[string]interface{}{{"type": "text", "text": text}},
+			"isError": isErr,
+		}
+	default:
+		base.Error = &mcpError{Code: -32601, Message: "method not found: " + req.Method}
+	}
+	return base
+}
+
+func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
+	sid := strArg(args, "session_id")
+	if sid == "" {
+		sid = envOr("BF_SESSION", "default")
+	}
+	switch name {
+	case "browse_goal":
+		req := GoalRequest{
+			Goal:      strArg(args, "goal"),
+			URL:       strArg(args, "url"),
+			SessionID: sid,
+		}
+		if req.Goal == "" {
+			return "缺少 goal 参数", true
+		}
+		return runGoal(req, engine)
+
+	case "browse_run_task":
+		stepsRaw, _ := json.Marshal(args["steps"])
+		var steps []Step
+		if err := json.Unmarshal(stepsRaw, &steps); err != nil {
+			return "参数 steps 格式错误: " + err.Error(), true
+		}
+		task := Task{
+			Name: strArg(args, "task"), SessionID: sid, Steps: steps,
+			Options: DefaultOptions(),
+		}
+		res := engine.Execute(task)
+		m := res.Metrics
+		out := fmt.Sprintf("成功: %v\n交互轮次: %d → 1\nToken: %d → %d (省 %.0f%%)\n最终页面: %s\n精简结果:\n%s",
+			res.Success, m.TraditionalRounds, m.TraditionalTokens, m.EngineTokens, m.SavedPct,
+			res.Final.URL, res.Final.CompactJSON)
+		if !res.Success {
+			for _, s := range res.Trace {
+				if !s.OK {
+					out += fmt.Sprintf("\n失败步骤: %s %s - %s", s.Action, s.Target, s.Error)
+				}
+			}
+		}
+		return out, !res.Success
+
+	case "browse_navigate":
+		url := strArg(args, "url")
+		task := Task{Name: "navigate", SessionID: sid,
+			Steps: []Step{{Action: "navigate", URL: url}}, Options: DefaultOptions()}
+		res := engine.Execute(task)
+		return fmt.Sprintf("已打开: %s\n精简页面:\n%s", res.Final.URL, res.Final.CompactJSON), !res.Success
+
+	case "browse_snapshot":
+		sess := engine.session(sid)
+		if sess.page == nil {
+			return "当前会话尚无页面，请先调用 browse_navigate", true
+		}
+		snap := engine.driver.Snapshot(sess.page, true)
+		return fmt.Sprintf("页面: %s\n精简结构:\n%s", snap.URL, snap.CompactJSON), false
+
+	case "browse_click":
+		task := Task{Name: "click", SessionID: sid,
+			Steps: []Step{{Action: "click", Target: strArg(args, "target")}}, Options: DefaultOptions()}
+		res := engine.Execute(task)
+		return fmt.Sprintf("点击结果: %s\n%s", res.Final.URL, res.Final.CompactJSON), !res.Success
+
+	case "browse_input":
+		task := Task{Name: "input", SessionID: sid,
+			Steps: []Step{{Action: "input", Target: strArg(args, "target"), Value: strArg(args, "value")}},
+			Options: DefaultOptions()}
+		res := engine.Execute(task)
+		return fmt.Sprintf("输入完成\n%s", res.Final.CompactJSON), !res.Success
+
+	case "browse_login_status":
+		profile := os.Getenv("BF_PROFILE")
+		if profile == "" {
+			profile = "default"
+		}
+		stateFile, err := profileStateFile(profile)
+		if err != nil {
+			return "查询登录态失败: " + err.Error(), true
+		}
+		if _, statErr := os.Stat(stateFile); statErr == nil {
+			return fmt.Sprintf("当前 profile: %s\n登录态: 已保存 (%s)\nagent 任务会自动加载该登录态。", profile, stateFile), false
+		}
+		return fmt.Sprintf("当前 profile: %s\n登录态: 未保存。\n如需访问需登录的站点，请先运行: sight-browse login <url> %s", profile, profile), false
+
+	default:
+		return "未知工具: " + name, true
+	}
+}
+
+func strArg(args map[string]interface{}, key string) string {
+	if args == nil {
+		return ""
+	}
+	if v, ok := args[key].(string); ok {
+		return v
+	}
+	return ""
+}

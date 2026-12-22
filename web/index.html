@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>sight-browse · AI 浏览器执行引擎 Demo</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">BF</div>
+      <div>
+        <h1>sight-browse</h1>
+        <p>AI 浏览器执行引擎 · 一次提交任务，批量完成操作</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span class="mode-badge" id="modeBadge">● 页面模型模式</span>
+      <span class="status" id="status">引擎就绪</span>
+    </div>
+  </header>
+
+  <!-- 控制区 -->
+  <section class="control">
+    <div class="control-row">
+      <div class="preset-group">
+        <span class="label">选择演示任务</span>
+        <div class="preset-buttons" id="presetButtons"></div>
+      </div>
+      <button class="run-btn" id="runBtn">
+        <span>▶</span> 运行对比
+      </button>
+    </div>
+
+    <div class="control-grid">
+      <div class="editor-wrap">
+        <div class="editor-head">
+          <span>任务定义（AI 一次提交的 JSON）</span>
+          <span class="hint">可直接编辑后运行</span>
+        </div>
+        <textarea id="taskEditor" spellcheck="false"></textarea>
+      </div>
+      <div class="options-wrap">
+        <div class="editor-head"><span>引擎智能能力</span></div>
+        <label class="opt"><input type="checkbox" id="optSmart" checked /><span><b>语义定位</b><small>按用途找元素，多策略回退</small></span></label>
+        <label class="opt"><input type="checkbox" id="optCompact" checked /><span><b>DOM 精简</b><small>只返回交互相关节点</small></span></label>
+        <label class="opt"><input type="checkbox" id="optIncremental" checked /><span><b>增量更新</b><small>页面无变化则不重复返回</small></span></label>
+        <label class="opt"><input type="checkbox" id="optRetry" checked /><span><b>失败恢复</b><small>重试并尝试其他定位方式</small></span></label>
+        <div class="opt-note">关掉开关再运行，可观察指标如何变化 ↑</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 核心指标 -->
+  <section class="kpis" id="kpis">
+    <div class="kpi"><div class="kpi-label">交互轮次</div><div class="kpi-body"><span class="old" id="kRoundsOld">—</span><span class="arrow">→</span><span class="new" id="kRoundsNew">—</span></div><div class="kpi-sub" id="kRoundsSub">AI ↔ 浏览器往返次数</div></div>
+    <div class="kpi"><div class="kpi-label">Token 消耗</div><div class="kpi-body"><span class="old" id="kTokensOld">—</span><span class="arrow">→</span><span class="new" id="kTokensNew">—</span></div><div class="kpi-sub" id="kTokensSub">返回给 AI 的页面信息量</div></div>
+    <div class="kpi"><div class="kpi-label">耗时</div><div class="kpi-body"><span class="old" id="kMsOld">—</span><span class="arrow">→</span><span class="new" id="kMsNew">—</span></div><div class="kpi-sub" id="kMsSub">传统为估算值</div></div>
+    <div class="kpi"><div class="kpi-label">页面节点</div><div class="kpi-body"><span class="old" id="kNodesOld">—</span><span class="arrow">→</span><span class="new" id="kNodesNew">—</span></div><div class="kpi-sub" id="kNodesSub">AI 实际需要解析的元素</div></div>
+  </section>
+
+  <div class="headline" id="headline">选择任务并点击「运行对比」，查看效果差异</div>
+
+  <!-- 并排对比 -->
+  <section class="compare">
+    <div class="panel traditional">
+      <div class="panel-head">
+        <div><span class="dot red"></span><h2>传统方式 · AI 直接用普通浏览器</h2></div>
+        <span class="tag bad">逐步交互</span>
+      </div>
+      <p class="panel-desc">每一步 AI 都要接收整页 DOM（含大量噪音），再决定下一个动作。轮次多、Token 高、延迟大。</p>
+      <div class="transcript" id="transcript">
+        <div class="empty">运行后，这里展示 AI 每一轮看到的页面数据</div>
+      </div>
+    </div>
+
+    <div class="panel engine">
+      <div class="panel-head">
+        <div><span class="dot green"></span><h2>引擎方式 · AI 一次性提交任务</h2></div>
+        <span class="tag good">批量执行</span>
+      </div>
+      <p class="panel-desc">AI 只提交一次任务 JSON，引擎完成全部步骤，只回传精简结果。语义定位 + 增量更新进一步压低 Token。</p>
+
+      <div class="engine-block">
+        <div class="block-title">执行轨迹 <span id="traceSummary"></span></div>
+        <div class="trace" id="trace"><div class="empty">运行后展示每一步的执行与定位过程</div></div>
+      </div>
+
+      <div class="engine-block">
+        <div class="block-title">返回给 AI 的精简结果 <span class="tiny" id="compactInfo"></span></div>
+        <pre class="result" id="result"><div class="empty">—</div></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- 原理说明 -->
+  <section class="explain">
+    <div class="explain-card">
+      <h3>引擎如何工作</h3>
+      <div class="pipeline">
+        <div class="pipe">AI Agent</div><span>→</span>
+        <div class="pipe hl">Go 执行引擎</div><span>→</span>
+        <div class="pipe">PageDriver</div><span>→</span>
+        <div class="pipe">浏览器</div>
+      </div>
+      <ul class="features">
+        <li><b>批量执行</b>：一次提交 steps，引擎跑完全流程，交互轮次从 N 降到 1。</li>
+        <li><b>语义定位</b>：用"搜索框/登录按钮"这类用途描述找元素，失败自动换策略（placeholder → name → 文本 → 模糊），不靠 AI 读 HTML。</li>
+        <li><b>DOM 精简</b>：过滤广告/推荐等噪音节点，只保留带 role 的交互元素，并用短字段序列化。</li>
+        <li><b>增量更新</b>：页面无重要变化时只回一句"未变化"，不重复返回整棵树。</li>
+        <li><b>失败恢复</b>：操作失败自动重试；仍失败则返回错误让 AI 决策，支持任务断点。</li>
+      </ul>
+    </div>
+    <div class="explain-card">
+      <h3>接入方式（给其他 AI / 系统使用）</h3>
+      <div class="tabs">
+        <button class="tab active" data-tab="rest">REST</button>
+        <button class="tab" data-tab="go">CLI / REST</button>
+        <button class="tab" data-tab="mcp">MCP</button>
+      </div>
+      <pre class="code" id="code-rest">curl -X POST http://localhost:8080/api/task \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "task": "搜索商品",
+    "options": {"smart_locate":true,"compact_dom":true},
+    "steps": [
+      {"action":"navigate","url":"https://shop.example.com/"},
+      {"action":"input","target":"搜索框","value":"MacBook"},
+      {"action":"click","target":"搜索按钮"}
+    ]
+  }'</pre>
+      <pre class="code hidden" id="code-go"># CLI：一句话目标，引擎自动翻译成步骤
+sight-browse goal "搜索 MacBook 并列出价格"
+
+# 或 REST：POST /api/goal
+curl -X POST http://localhost:8080/api/goal \
+  -H 'Content-Type: application/json' \
+  -d '{"goal":"搜索 MacBook 并列出价格"}'</pre>
+      <pre class="code hidden" id="code-mcp">// tools/list: browse_goal（首选）/ browse_run_task / ...
+// tools/call: {
+//   "name": "browse_goal",
+//   "arguments": {
+//     "goal": "搜索 MacBook 并列出价格"
+//   }
+// }
+// Claude / 其他 Agent 只需传一句话，
+// 引擎自动翻译步骤、批量执行、返回精简结果。</pre>
+      <p class="note">Agent 接入详见 <code>skill/sight-browse/</code>（通用 Skill）与 <code>engine/mcp.go</code>（内置 MCP Server）。</p>
+    </div>
+  </section>
+
+  <footer>sight-browse · 给 AI Agent 用的浏览器执行引擎 · 目标级接口 + 批量执行 + 精简返回</footer>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
