@@ -325,6 +325,16 @@ func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
 	return (&MockDriver{}).Snapshot(page, compact)
 }
 
+// Evaluate 在当前页面执行只读表达式，用于调试与读取页面细节（本地工具，能力等同于浏览器控制台）。
+func (d *PwGoDriver) Evaluate(js string) (interface{}, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.page.Evaluate(js)
+}
+
 // locatorFor 按语义节点构造定位器，供点击 / 下载 / 上传复用。
 func (d *PwGoDriver) locatorFor(p playwright.Page, node *Node) playwright.Locator {
 	switch node.Role {
@@ -382,12 +392,30 @@ func (d *PwGoDriver) Upload(page *Page, node *Node, filePath string) error {
 	if filePath == "" {
 		return fmt.Errorf("缺少本地文件路径")
 	}
-	abs, err := filepath.Abs(filePath)
-	if err != nil {
-		return err
+	// 多个文件用英文逗号分隔，一次设置（GitHub Release 支持多附件）。
+	rawPaths := strings.Split(filePath, ",")
+	paths := make([]string, 0, len(rawPaths))
+	for _, p := range rawPaths {
+		abs, err := filepath.Abs(strings.TrimSpace(p))
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(abs); err != nil {
+			return fmt.Errorf("本地文件不可用: %w", err)
+		}
+		paths = append(paths, abs)
 	}
-	if _, err := os.Stat(abs); err != nil {
-		return fmt.Errorf("本地文件不可用: %w", err)
+	// GitHub Release 的资产上传框是 input#releases-upload，页面上还有评论附件框，必须精确选择。
+	if release := d.page.Locator("input#releases-upload"); release != nil {
+		if cnt, err := release.Count(); err == nil && cnt > 0 {
+			return release.SetInputFiles(paths)
+		}
+	}
+	// 其它现代网页把 file input 藏在上传按钮后面，退回第一个 file input。
+	if inputs := d.page.Locator("input[type=file]"); inputs != nil {
+		if cnt, err := inputs.Count(); err == nil && cnt > 0 {
+			return inputs.First().SetInputFiles(paths)
+		}
 	}
 	var loc playwright.Locator
 	if node.Placeholder != "" {
@@ -395,7 +423,7 @@ func (d *PwGoDriver) Upload(page *Page, node *Node, filePath string) error {
 	} else if node.Name != "" {
 		loc = d.locatorFor(d.page, node)
 	} else {
-		loc = d.page.Locator("input[type=file]").First()
+		return fmt.Errorf("未找到文件输入框")
 	}
-	return loc.SetInputFiles([]string{abs})
+	return loc.SetInputFiles(paths)
 }

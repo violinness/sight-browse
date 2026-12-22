@@ -152,6 +152,7 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
 	mux.HandleFunc("/api/approval", handleApproval)
+	mux.HandleFunc("/api/evaluate", handleEvaluate)
 	mux.HandleFunc("/", handleStatic)
 
 	setupApprovalHooks(port)
@@ -326,6 +327,33 @@ func handleClose(w http.ResponseWriter, r *http.Request) {
 
 func handleTrust(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, globalTrust.Summary())
+}
+
+func handleEvaluate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		JS string `json:"js"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ev, ok := engine.driver.(interface {
+		Evaluate(string) (interface{}, error)
+	})
+	if !ok {
+		writeJSON(w, map[string]interface{}{"ok": false, "error": "当前驱动不支持 evaluate"})
+		return
+	}
+	val, err := ev.Evaluate(body.JS)
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "value": val})
 }
 
 func handleApproval(w http.ResponseWriter, r *http.Request) {
