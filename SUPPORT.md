@@ -16,6 +16,7 @@ sight-browse is distributed as a public source-available release. This repositor
 | Port / duplicate instance | Run `sight-browse instance` to see the single running instance; change with `sight-browse port <port>` then restart. Duplicate launches reuse the existing window. |
 | REST call returns 401 | Every `/api` request needs the local token: `curl -H "Authorization: Bearer $(cat ~/.sight-browse/token)" ...`. The Skill script sends it automatically. |
 | Browser window closed | Double-click **Sight Browse** or run `sight-browse desktop`. The window is always headed and never auto-closes. |
+| Can't close the app / it stays in the background | Just **close the browser window** — the service auto-exits. Or run `sight-browse quit`, or press `Cmd+Q` in the app. All paths close the service and free the port. |
 | Need the Skill for another Agent | Run `sight-browse skill [directory]` to export the exact Skill version bundled with your installed binary, or download `sight-browse-skill.zip` from [Releases](https://github.com/violinness/sight-browse/releases/latest). |
 
 ## Useful commands

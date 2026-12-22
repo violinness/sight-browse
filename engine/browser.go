@@ -44,7 +44,7 @@ type PageDriver interface {
 	Wait(page *Page, target string) error
 	Snapshot(page *Page, compact bool) PageSnapshot
 	Download(page *Page, node *Node, dir string) (string, error)
-	Upload(page *Page, node *Node, filePath string) error
+	Upload(page *Page, node *Node, selector, filePath string) error
 }
 
 // TabInfo 描述一个已打开的浏览器标签页。
@@ -375,7 +375,7 @@ func (d *MockDriver) Download(page *Page, node *Node, dir string) (string, error
 	return filepath.Join(dirOrDownloads(dir), "mock-download.txt"), nil
 }
 
-func (d *MockDriver) Upload(page *Page, node *Node, filePath string) error {
+func (d *MockDriver) Upload(page *Page, node *Node, selector, filePath string) error {
 	if filePath == "" {
 		return fmt.Errorf("缺少本地文件路径")
 	}

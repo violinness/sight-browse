@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.1">★ Public Release v1.2.1 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.2.2">★ Public Release v1.2.2 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
@@ -51,7 +51,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.2.1-mac.dmg`, `-mac.pkg`, `-setup.exe` | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
+| **Installer** (pick one) | `sight-browse-1.2.2-mac.dmg`, `-mac.pkg`, `-setup.exe` | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
 | **One Skill** | `sight-browse-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
 1. Install the package (macOS: drag `.app` to Applications or run `.pkg`; Windows: run `.exe`). First launch downloads Chromium (~300 MB, with automatic mirror fallback).
@@ -187,6 +187,7 @@ sight-browse serve              REST API only (default 18764)
 sight-browse port [n]           Show / set the resident port (default 18764)
 sight-browse token              Print the local REST token
 sight-browse instance           Show the single running instance and its URL
+sight-browse quit               Close the running instance (browser window + service)
 sight-browse mcp                MCP server (stdio)
 sight-browse version            Print version
 ```

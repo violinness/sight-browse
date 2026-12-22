@@ -201,10 +201,11 @@ var mcpTools = []mcpTool{
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"op":     map[string]interface{}{"type": "string", "enum": []string{"download", "upload"}},
-				"target": map[string]interface{}{"type": "string", "description": "触发下载或上传输入框的语义名称"},
-				"dir":    map[string]interface{}{"type": "string", "description": "download 的保存目录"},
-				"file":   map[string]interface{}{"type": "string", "description": "upload 的本地文件路径"},
+				"op":       map[string]interface{}{"type": "string", "enum": []string{"download", "upload"}},
+				"target":   map[string]interface{}{"type": "string", "description": "触发下载或上传输入框的语义名称"},
+				"dir":      map[string]interface{}{"type": "string", "description": "download 的保存目录"},
+				"file":     map[string]interface{}{"type": "string", "description": "upload 的本地文件路径"},
+				"selector": map[string]interface{}{"type": "string", "description": "upload 的可选 CSS selector（页面有多个上传框时用于精确定位，如 input#releases-upload）"},
 			},
 			"required": []string{"op", "target"},
 		},
@@ -271,7 +272,7 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		}
 		res := engine.Execute(task)
 		m := res.Metrics
-		out := fmt.Sprintf("成功: %v\n交互轮次: %d → 1\nToken: %d → %d (省 %.0f%%)\n最终页面: %s\n精简结果:\n%s",
+		out := fmt.Sprintf("成功: %v\n交互轮次: %d → 1\nToken(估算): %d → %d (省 %.0f%%)\n最终页面: %s\n精简结果:\n%s",
 			res.Success, m.TraditionalRounds, m.TraditionalTokens, m.EngineTokens, m.SavedPct,
 			res.Final.URL, res.Final.CompactJSON)
 		if !res.Success {
@@ -292,11 +293,10 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		return appendFailure(out, res), !res.Success
 
 	case "browse_snapshot":
-		sess := engine.session(sid)
-		if sess.page == nil {
+		snap, ok := engine.ObserveSnapshot(sid)
+		if !ok {
 			return "当前会话尚无页面，请先调用 browse_navigate", true
 		}
-		snap := engine.driver.Snapshot(sess.page, true)
 		return fmt.Sprintf("页面: %s\n精简结构:\n%s", snap.URL, snap.CompactJSON), false
 
 	case "browse_click":
@@ -385,7 +385,7 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 		case "download":
 			step = Step{Action: "download", Target: target, Value: strArg(args, "dir")}
 		case "upload":
-			step = Step{Action: "upload", Target: target, File: strArg(args, "file")}
+			step = Step{Action: "upload", Target: target, File: strArg(args, "file"), Selector: strArg(args, "selector")}
 			if step.File == "" {
 				return "缺少 file 参数", true
 			}

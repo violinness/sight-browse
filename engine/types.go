@@ -119,35 +119,5 @@ type TaskResult struct {
 	Trust   *TrustReport `json:"trust,omitempty"`
 }
 
-// TranscriptEntry 描述传统方式下 AI 在某一轮看到的内容（用于对比面板）。
-type TranscriptEntry struct {
-	Round      int    `json:"round"`
-	Action     string `json:"action"`
-	DomTokens  int    `json:"dom_tokens"`
-	DomNodes   int    `json:"dom_nodes"`
-	DomPreview string `json:"dom_preview"`
-	FullDOM    string `json:"full_dom"` // 完整 DOM，用于真实 LLM token 对比测试
-}
-
-// CompareResult 是对比面板的数据来源。
-type CompareResult struct {
-	Task        Task `json:"task"`
-	Traditional struct {
-		Rounds     int               `json:"rounds"`
-		Tokens     int               `json:"tokens"`
-		EstMs      int64             `json:"est_ms"`
-		Transcript []TranscriptEntry `json:"transcript"`
-	} `json:"traditional"`
-	Engine struct {
-		Rounds  int        `json:"rounds"`
-		Tokens  int        `json:"tokens"`
-		Elapsed int64      `json:"elapsed_ms"`
-		Result  TaskResult `json:"result"`
-	} `json:"engine"`
-	Improvement struct {
-		TokenSavingPct float64 `json:"token_saving_pct"`
-		RoundReduction float64 `json:"round_reduction_pct"`
-		SpeedupX       float64 `json:"speedup_x"`
-		Headline       string  `json:"headline"`
-	} `json:"improvement"`
-}
+// Metrics 中的 Traditional* 字段均为本地启发式估算（非真实 LLM 调用），
+// 仅用于说明引擎精简 DOM 与一次提交带来的相对差异，不作为性能基准。

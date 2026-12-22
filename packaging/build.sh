@@ -8,7 +8,7 @@ DIST="$ROOT/dist"
 PKG="$ROOT/packaging"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-VERSION="1.2.1"
+VERSION="1.2.2"
 
 echo "== 1/5 同步 Skill 资源、运行测试、编译四平台二进制 =="
 cp "$ROOT/skill/sight-browse/SKILL.md" "$ENGINE/skillassets/"
@@ -88,8 +88,8 @@ fi
 
 echo "== 5/5 生成校验清单并列出产物 =="
 (cd "$DIST" && shasum -a 256 \
-  sight-browse-1.2.1-mac.dmg sight-browse-1.2.1-mac.pkg \
-  sight-browse-1.2.1-setup.exe sight-browse-skill.zip \
+  sight-browse-1.2.2-mac.dmg sight-browse-1.2.2-mac.pkg \
+  sight-browse-1.2.2-setup.exe sight-browse-skill.zip \
   sight-browse-linux sight-browse-mac-arm64 sight-browse-mac-intel \
   sight-browse-windows.exe install-mac.sh install-windows.ps1 > SHA256SUMS.txt)
 ls -lh "$DIST"

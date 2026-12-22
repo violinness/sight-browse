@@ -16,6 +16,7 @@ func newSecureTestServer(t *testing.T, token string) *httptest.Server {
 	mux.HandleFunc("/api/health", handleHealth)
 	mux.HandleFunc("/api/goal", handleGoal)
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
+	mux.HandleFunc("/api/approval", handleApproval)
 	return httptest.NewServer(withAuth(mux, token))
 }
 
@@ -66,5 +67,38 @@ func TestE2ERestAuthAndRedaction(t *testing.T) {
 	}
 	if strings.Contains(body, "SuperSecret999") {
 		t.Fatalf("goal 响应泄漏明文密码: %s", body)
+	}
+}
+
+// TestApprovalScopedTokenCannotRunTasks 验证审批页拿到的 scoped token 只能读写审批，
+// 不能执行 goal / health 等其它 API（防止审批页 token 泄露后接管浏览器）。
+func TestApprovalScopedTokenCannotRunTasks(t *testing.T) {
+	const tok = "full-local-token"
+	srv := newSecureTestServer(t, tok)
+	defer srv.Close()
+	scoped := approvalScopeToken(tok)
+
+	// scoped token 可访问审批端点
+	code, _ := doReq(t, http.MethodGet, srv.URL+"/api/approval", scoped, "")
+	if code != http.StatusOK {
+		t.Fatalf("scoped token 应能读 /api/approval, got %d", code)
+	}
+
+	// scoped token 不能访问其它端点
+	for _, path := range []string{"/api/health", "/api/goal"} {
+		code, _ = doReq(t, http.MethodGet, srv.URL+path, scoped, "")
+		if code != http.StatusUnauthorized {
+			t.Fatalf("scoped token 不应访问 %s, got %d", path, code)
+		}
+	}
+
+	// scoped token 不能反推出主令牌
+	if scoped == tok {
+		t.Fatal("scoped token 与主令牌相同")
+	}
+	// 主令牌仍可访问审批端点（CLI 决策路径）
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/approval", tok, "")
+	if code != http.StatusOK {
+		t.Fatalf("主令牌应能读 /api/approval, got %d", code)
 	}
 }

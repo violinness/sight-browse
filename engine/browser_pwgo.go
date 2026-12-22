@@ -311,12 +311,21 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 func (d *PwGoDriver) Wait(page *Page, target string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	loc := d.page.GetByText(target, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)}).First()
-	// 真正等待目标变为可见，而不是只检查定位器数量（动态加载页面必须等到状态达成）。
-	return loc.WaitFor(playwright.LocatorWaitForOptions{
-		State:   playwright.WaitForSelectorStateVisible,
-		Timeout: playwright.Float(5000),
-	})
+	loc := d.page.GetByText(target, playwright.PageGetByTextOptions{Exact: playwright.Bool(false)})
+	// 等待"任一匹配文本可见"即视为目标达成：动态加载页面要等到状态真正出现，
+	// 且对多匹配场景（如列表里的重复文本）显式遍历每个索引，不盲取 .First()。
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if n, err := loc.Count(); err == nil {
+			for i := 0; i < n; i++ {
+				if visible, err := loc.Nth(i).IsVisible(); err == nil && visible {
+					return nil
+				}
+			}
+		}
+		d.page.WaitForTimeout(100)
+	}
+	return fmt.Errorf("等待超时（5s）：页面上未出现可见的 %q", target)
 }
 
 func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
@@ -403,14 +412,16 @@ func (d *PwGoDriver) Download(page *Page, node *Node, dir string) (string, error
 }
 
 // Upload 把本地文件设置到文件输入框（对标 ChatGPT 代填表单中的附件上传）。
-func (d *PwGoDriver) Upload(page *Page, node *Node, filePath string) error {
+// 定位优先级：显式 selector > 语义节点（placeholder/name）> 唯一的 input[type=file]。
+// 不再为任何站点硬编码 selector；多个候选且未指定 selector 时报歧义，由调用方明确选择。
+func (d *PwGoDriver) Upload(page *Page, node *Node, selector, filePath string) error {
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if filePath == "" {
 		return fmt.Errorf("缺少本地文件路径")
 	}
-	// 多个文件用英文逗号分隔，一次设置（GitHub Release 支持多附件）。
+	// 多个文件用英文逗号分隔，一次设置。
 	rawPaths := strings.Split(filePath, ",")
 	paths := make([]string, 0, len(rawPaths))
 	for _, p := range rawPaths {
@@ -423,29 +434,32 @@ func (d *PwGoDriver) Upload(page *Page, node *Node, filePath string) error {
 		}
 		paths = append(paths, abs)
 	}
-	// GitHub Release 的资产上传框是 input#releases-upload，页面上还有评论附件框，必须精确选择。
-	if release := d.page.Locator("input#releases-upload"); release != nil {
-		if cnt, err := release.Count(); err == nil && cnt > 0 {
-			return release.SetInputFiles(paths)
-		}
-	}
-	// 其它现代网页把 file input 藏在上传按钮后面，退回第一个 file input。
-	if inputs := d.page.Locator("input[type=file]"); inputs != nil {
-		if cnt, err := inputs.Count(); err == nil && cnt > 0 {
-			return inputs.First().SetInputFiles(paths)
-		}
-	}
+
 	var loc playwright.Locator
-	if node.Placeholder != "" {
-		loc = d.page.GetByPlaceholder(node.Placeholder).First()
-	} else if node.Name != "" {
+	desc := "文件输入框"
+	sel := strings.TrimSpace(selector)
+	switch {
+	case sel != "":
+		// 调用方显式给出 CSS selector（如 input#releases-upload），精确匹配。
+		loc = d.page.Locator(sel)
+		desc = "selector " + sel
+	case node != nil && node.Placeholder != "":
+		loc = d.page.GetByPlaceholder(node.Placeholder)
+		desc = "placeholder " + node.Placeholder
+	case node != nil && node.Name != "":
 		var err error
 		loc, err = d.locatorFor(d.page, node)
 		if err != nil {
 			return err
 		}
-	} else {
-		return fmt.Errorf("未找到文件输入框")
+		desc = fmt.Sprintf("[%s] %s", node.Role, node.Name)
+	default:
+		// 未给 selector 也未识别到语义节点：退回唯一的 file input。
+		loc = d.page.Locator("input[type=file]")
 	}
-	return loc.SetInputFiles(paths)
+	target, err := uniqueLocator(loc, desc)
+	if err != nil {
+		return err
+	}
+	return target.SetInputFiles(paths)
 }

@@ -47,9 +47,17 @@ func hashString(s string) string {
 	return hex.EncodeToString(h[:8])
 }
 
+// pct 计算百分比并把结果钳制到 [0, 100]，避免负节省 / 超 100% 的异常指标。
 func pct(part, whole int) float64 {
 	if whole <= 0 {
 		return 0
 	}
-	return float64(part) / float64(whole) * 100
+	v := float64(part) / float64(whole) * 100
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
 }

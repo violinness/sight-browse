@@ -62,17 +62,31 @@ func portInUse(port int) bool {
 // 除了锁文件，还扫描已知端口（兼容旧版本没有 instance.json 的情况），
 // 避免升级后开出第二个窗口。
 func findRunningInstance() *instanceInfo {
-	ports := []int{defaultPort, 8080, 3000, 5000}
-	if info := readInstance(); info != nil && processAlive(info.PID) {
-		ports = append([]int{info.Port}, ports...)
+	// 最可靠的判据：锁文件里的 PID 仍是活进程 → 一定是已有实例，直接返回，
+	// 不依赖 health 探测（health 受令牌保护，且旧版本行为不一致）。
+	if info := readInstance(); info != nil && info.PID > 0 && processAlive(info.PID) {
+		return info
 	}
+
+	// 兜底：兼容没有实例锁的旧版本，扫描已知端口。
+	// 注意：/api/health 现在受本地令牌保护，裸 GET 会得到 401，必须带令牌。
+	token := localToken()
+
+	ports := []int{defaultPort, 8080, 3000, 5000}
 	for _, p := range ports {
-		resp, err := httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health", p))
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/health", p), nil)
+		if err != nil {
+			continue
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := httpClient.Do(req)
 		if err != nil {
 			continue
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != http.StatusOK {
 			continue
 		}
 		info := readInstance()

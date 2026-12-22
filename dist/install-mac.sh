@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# macOS 轻量命令行安装（推荐直接用 sight-browse-1.2.1-mac.dmg / .pkg 安装包）
+# macOS 轻量命令行安装（推荐直接用 sight-browse-1.2.2-mac.dmg / .pkg 安装包）
 set -e
 echo "== sight-browse 安装 (macOS) =="
 

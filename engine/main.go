@@ -12,9 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 var engine *Engine
+
+// activeServer 保存当前常驻 HTTP 服务，供 /api/close 等路径走统一完整退出。
+var activeServer *http.Server
 
 func usage() {
 	fmt.Println(`sight-browse - AI 浏览器执行引擎（单文件二进制，无需安装 Go/Node/Python）
@@ -37,6 +41,7 @@ func usage() {
   sight-browse port [端口]        查看/设置常驻服务端口（默认 18764，避开 8080）
   sight-browse instance          查看当前唯一的常驻实例与其控制地址
   sight-browse token             打印本地 REST 令牌（给受信任的本地脚本使用）
+  sight-browse quit              关闭正在运行的常驻实例（浏览器窗口与服务）
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
   sight-browse serve             启动可视化面板 + REST API
   sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
@@ -95,6 +100,8 @@ func main() {
 		cmdInstance()
 	case "token":
 		cmdToken()
+	case "quit":
+		cmdQuit()
 	case "goal":
 		cmdGoal()
 	case "serve":
@@ -185,7 +192,7 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
 	mux.HandleFunc("/", handleStatic)
 
-	setupApprovalHooks(port, token)
+	setupApprovalHooks(port, approvalScopeToken(token))
 
 	printUsageNotice()
 	if openDesktop {
@@ -210,10 +217,36 @@ func startServe(openDesktop bool) {
 	}
 	fmt.Printf("sight-browse 已启动  http://127.0.0.1:%s/  (浏览器模式: %s)\n", port, browserName())
 	fmt.Println("本地令牌已就绪: ~/.sight-browse/token（REST /api 调用需带 Authorization: Bearer <token>）")
+	fmt.Println("关闭方式: 关闭浏览器窗口，或运行 sight-browse quit，或在应用按 Cmd+Q")
 	// 安全加固：只绑定回环地址，且所有 /api 请求强制校验令牌。
 	// 不再使用 withCORS 的 Access-Control-Allow-Origin: *（同源本地调用无需 CORS）。
-	if err := http.ListenAndServe("127.0.0.1:"+port, withAuth(mux, token)); err != nil {
+	srv := &http.Server{Addr: "127.0.0.1:" + port, Handler: withAuth(mux, token)}
+	activeServer = srv
+	setupGracefulShutdown(srv)
+	// 浏览器窗口被用户关闭后，让服务自动退出（否则进程会一直留后台，表现为"关不掉"）。
+	if openDesktop {
+		go watchBrowserClosed(srv)
+	}
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		removeInstance()
 		log.Fatal(err)
+	}
+}
+
+// watchBrowserClosed 检测用户手动关闭浏览器窗口后，自动关闭常驻服务。
+// 仅在 desktop 模式启用；serve 模式是给 Agent 常驻调用的，不因窗口关闭而退出。
+func watchBrowserClosed(srv *http.Server) {
+	for {
+		time.Sleep(2 * time.Second)
+		d, ok := engine.driver.(*PwGoDriver)
+		if !ok || !d.started || d.page == nil {
+			continue
+		}
+		if d.page.IsClosed() {
+			fmt.Println("检测到浏览器窗口已关闭，正在退出…")
+			shutdownAll(srv)
+			return
+		}
 	}
 }
 
@@ -324,20 +357,22 @@ func handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	if sid == "" {
 		sid = envOr("BF_SESSION", "default")
 	}
-	sess := engine.session(sid)
-	if sess.page == nil {
+	snap, ok := engine.ObserveSnapshot(sid)
+	if !ok {
 		writeJSON(w, map[string]interface{}{"ok": false, "error": "会话尚无页面，请先 navigate"})
 		return
 	}
-	snap := engine.driver.Snapshot(sess.page, true)
 	writeJSON(w, map[string]interface{}{"ok": true, "url": snap.URL, "snapshot": snap.CompactJSON})
 }
 
+// handleClose 走完整退出路径（关浏览器 + 关服务 + 清锁），不再只关浏览器留后台进程。
+// 必须在响应写出后异步执行：同步 Shutdown 会中断当前请求导致客户端收不到回复。
 func handleClose(w http.ResponseWriter, r *http.Request) {
-	if d, ok := engine.driver.(*PwGoDriver); ok {
-		d.Close()
-	}
 	writeJSON(w, map[string]bool{"ok": true})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		shutdownAll(activeServer)
+	}()
 }
 
 func handleTrust(w http.ResponseWriter, r *http.Request) {
@@ -425,7 +460,8 @@ func setupApprovalHooks(port, token string) {
 				}
 			}
 		}
-		// token 作为 URL 片段（#）传入：不会发到服务端日志，仅本页 JS 可读。
+		// scoped token 作为 URL 片段（#）传入：不会发到服务端日志，仅本页 JS 可读。
+		// 它是从主令牌派生的审批专用令牌，泄露也只能读写 /api/approval，不能执行任务。
 		target := fmt.Sprintf("http://127.0.0.1:%s/approval.html#token=%s", port, token)
 		if _, err := td.NewTab(target); err == nil {
 			if tabs, err := td.Tabs(); err == nil {

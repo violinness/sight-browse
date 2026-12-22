@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,10 +48,25 @@ func saveTabGroups(groups map[string][]string) error {
 	return os.WriteFile(p, b, 0600)
 }
 
+// urlHost 提取 URL 的小写主机名；解析失败时返回空串。
+func urlHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
+// groupForURL 按主机名精确匹配分组，避免 strings.Contains 把
+// example.com.evil.net 误归到 example.com 组。
 func groupForURL(groups map[string][]string, rawURL string) string {
+	host := urlHost(rawURL)
+	if host == "" {
+		return ""
+	}
 	for name, urls := range groups {
 		for _, u := range urls {
-			if u == rawURL || (u != "" && strings.Contains(rawURL, u)) {
+			if urlHost(u) == host {
 				return name
 			}
 		}

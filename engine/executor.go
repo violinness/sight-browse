@@ -46,6 +46,19 @@ func (e *Engine) session(id string) *SessionState {
 	return s
 }
 
+// ObserveSnapshot 在 execMu 保护下读取会话快照。
+// Execute 持 execMu 时会替换 sess.page 并驱动浏览器；快照读取必须与它互斥，
+// 否则 REST / MCP 的观察请求会与执行中的步骤产生 sess.page 数据竞争。
+func (e *Engine) ObserveSnapshot(id string) (PageSnapshot, bool) {
+	e.execMu.Lock()
+	defer e.execMu.Unlock()
+	sess := e.session(id)
+	if sess.page == nil {
+		return PageSnapshot{}, false
+	}
+	return e.driver.Snapshot(sess.page, true), true
+}
+
 // Execute 一次执行完整任务：AI 只提交一次，引擎跑完全部步骤。
 func (e *Engine) Execute(task Task) TaskResult {
 	start := time.Now()
@@ -257,10 +270,10 @@ func (e *Engine) Execute(task Task) TaskResult {
 		result.Error = "任务未全部完成，详见 trace"
 	}
 
-	// 指标统计
+	// 指标统计：传统方式为本地启发式估算（非真实 LLM 调用），仅用于说明相对差异。
 	engineTokens := estimateTokens(snap.CompactJSON) + estimateTokens(mustJSON(trace))
-	traditionalTokens, traditionalRounds, transcript := simulateTraditional(driver, task)
-	traditionalEstMs := int64(len(task.Steps)) * 900 // 每轮约 900ms 的 LLM 决策+往返
+	traditionalTokens, traditionalRounds := simulateTraditional(task)
+	traditionalEstMs := int64(len(task.Steps)) * 900 // 每轮约 900ms 的 LLM 决策+往返（估算）
 
 	m := Metrics{
 		TotalSteps:         len(task.Steps),
@@ -282,7 +295,6 @@ func (e *Engine) Execute(task Task) TaskResult {
 		m.SavedTokens = 0
 	}
 	result.Metrics = m
-	_ = transcript
 	return result
 }
 
@@ -426,7 +438,7 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 			}
 			sr.Detail = fmt.Sprintf("已下载到: %s", dest)
 		} else {
-			if err := driver.Upload(*page, node, s.File); err != nil {
+			if err := driver.Upload(*page, node, s.Selector, s.File); err != nil {
 				return err
 			}
 			sr.Detail = fmt.Sprintf("已上传: %s", s.File)
@@ -438,13 +450,13 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 	return nil
 }
 
-// simulateTraditional 模拟传统方式：AI 每一步都收到当前页面的完整 DOM。
-func simulateTraditional(driver PageDriver, task Task) (int, int, []TranscriptEntry) {
+// simulateTraditional 估算传统方式下 AI 每步接收完整 DOM 的 token 开销。
+// 注意：这是本地启发式估算（MockDriver 模拟 DOM + 字符口径 token 估算），
+// 不是真实 LLM 调用，也不产生网络往返耗时；仅用于说明相对差异，不能当作基准测试。
+func simulateTraditional(task Task) (totalTokens, rounds int) {
 	d := &MockDriver{}
 	inputs := map[string]string{}
 	var page *Page
-	total := 0
-	entries := make([]TranscriptEntry, 0, len(task.Steps))
 
 	for i, step := range task.Steps {
 		// 先让 AI 观察当前页面（navigate 则是打开后的页面）
@@ -455,25 +467,16 @@ func simulateTraditional(driver PageDriver, task Task) (int, int, []TranscriptEn
 			}
 		}
 		if page != nil {
-			full := d.Snapshot(page, false) // 完整 DOM，含噪音
-			dt := estimateTokens(full.CompactJSON)
-			total += dt + 40 // 40 = 每轮附带的 prompt/指令开销
-			preview := full.CompactJSON
-			if len(preview) > 180 {
-				preview = preview[:180] + "…"
-			}
-			entries = append(entries, TranscriptEntry{
-				Round: i + 1, Action: step.Action, DomTokens: dt,
-				DomNodes: full.RawNodes, DomPreview: preview,
-				FullDOM: full.CompactJSON,
-			})
+			full := d.Snapshot(page, false)                      // 完整 DOM，含噪音
+			totalTokens += estimateTokens(full.CompactJSON) + 40 // 40 = 每轮附带的 prompt/指令开销
+			rounds = i + 1
 		}
 
 		// 再执行这一步，更新页面状态
 		sr := &StepResult{}
 		_ = d.runStepForSim(step, &page, inputs, sr)
 	}
-	return total, len(entries), entries
+	return totalTokens, rounds
 }
 
 // runStepForSim 是给传统方式模拟用的简化执行（不统计定位信息）。
@@ -511,74 +514,6 @@ func (d *MockDriver) runStepForSim(s Step, page **Page, inputs map[string]string
 	return nil
 }
 
-// Compare 生成对比面板所需的完整数据。
-func (e *Engine) Compare(task Task) CompareResult {
-	res := e.Execute(task)
-	var out CompareResult
-	out.Task = task
-	out.Traditional.Rounds = res.Metrics.TraditionalRounds
-	out.Traditional.Tokens = res.Metrics.TraditionalTokens
-	out.Traditional.EstMs = res.Metrics.TraditionalEstMs
-	_, _, tr := simulateTraditional(&MockDriver{}, task)
-	out.Traditional.Transcript = tr
-	out.Engine.Rounds = 1
-	out.Engine.Tokens = res.Metrics.EngineTokens
-	out.Engine.Elapsed = res.Metrics.ElapsedMs
-	out.Engine.Result = res
-
-	out.Improvement.TokenSavingPct = res.Metrics.SavedPct
-	out.Improvement.RoundReduction = res.Metrics.RoundReductionPct
-	if res.Metrics.ElapsedMs > 0 {
-		out.Improvement.SpeedupX = float64(res.Metrics.TraditionalEstMs) / float64(res.Metrics.ElapsedMs)
-	}
-	out.Improvement.Headline = fmt.Sprintf(
-		"交互轮次 %d → 1，Token 节省 %.0f%%，页面节点 %d → %d",
-		res.Metrics.TraditionalRounds, res.Metrics.SavedPct,
-		res.Metrics.RawNodes, res.Metrics.CompactNodes)
-	return out
-}
-
-// Preset 预设任务，供前端一键演示。
-type Preset struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Task Task   `json:"task"`
-}
-
-func Presets() []Preset {
-	return []Preset{
-		{
-			ID: "search", Name: "搜索商品",
-			Task: Task{Name: "搜索商品", Options: DefaultOptions(), Steps: []Step{
-				{Action: "navigate", URL: "http://localhost/"},
-				{Action: "input", Target: "搜索框", Value: "MacBook"},
-				{Action: "click", Target: "搜索按钮"},
-				{Action: "wait", Target: "搜索结果"},
-			}},
-		},
-		{
-			ID: "product", Name: "搜索并打开商品详情",
-			Task: Task{Name: "打开商品详情", Options: DefaultOptions(), Steps: []Step{
-				{Action: "navigate", URL: "http://localhost/"},
-				{Action: "input", Target: "搜索框", Value: "MacBook"},
-				{Action: "click", Target: "搜索按钮"},
-				{Action: "wait", Target: "搜索结果"},
-				{Action: "click", Target: "MacBook Air 13寸"},
-			}},
-		},
-		{
-			ID: "login", Name: "登录（测试失败恢复）",
-			Task: Task{Name: "登录", Options: DefaultOptions(), Steps: []Step{
-				{Action: "navigate", URL: "http://localhost/login"},
-				{Action: "input", Target: "用户名", Value: "demo"},
-				{Action: "input", Target: "密码", Value: "secret"},
-				{Action: "click", Target: "登录按钮"},
-				{Action: "wait", Target: "首页"},
-			}},
-		},
-	}
-}
-
 // pageText 汇总页面上可见文字，用于风控挑战页识别。
 func pageText(p *Page) string {
 	if p == nil {
@@ -598,19 +533,4 @@ func pageText(p *Page) string {
 		}
 	}
 	return b.String()
-}
-
-// 供前端展示用的辅助函数
-func joinTargets(steps []Step) string {
-	parts := []string{}
-	for _, s := range steps {
-		if s.Target != "" {
-			parts = append(parts, s.Target)
-		} else if strings.HasPrefix(s.URL, "http") {
-			parts = append(parts, "打开页面")
-		} else {
-			parts = append(parts, s.Action)
-		}
-	}
-	return strings.Join(parts, " → ")
 }
