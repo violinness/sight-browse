@@ -117,7 +117,7 @@ func (d *PwGoDriver) EnsureStarted() error {
 			pw.Stop()
 			return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
 		}
-		page, err := prepareInitialBrowserPage(ctx, "chrome://newtab/")
+		page, err := prepareInitialBrowserPage(ctx, initialPageURL(engineKind))
 		if err != nil {
 			ctx.Close()
 			pw.Stop()
@@ -210,7 +210,7 @@ func launchEdgePersistent(pw *playwright.Playwright) (playwright.BrowserContext,
 	if err != nil {
 		return nil, nil, err
 	}
-	page, err := prepareInitialBrowserPage(ctx, "chrome://newtab/")
+	page, err := prepareInitialBrowserPage(ctx, initialPageURL("msedge"))
 	if err != nil {
 		ctx.Close()
 		return nil, nil, err
@@ -219,6 +219,17 @@ func launchEdgePersistent(pw *playwright.Playwright) (playwright.BrowserContext,
 	// 因此把导航守卫放在默认页加载之后挂载；后续 Agent 导航仍受逐站授权保护。
 	installNavigationGuard(ctx)
 	return ctx, page, nil
+}
+
+// initialPageURL 返回启动时的页面：
+//   - Edge 内核打开 Edge 自带新标签页（按地区展示 Bing/MSN）；
+//   - Chromium 内核（macOS 默认，项目图标）打开 Bing 首页（国内外均可访问，非自写页面），
+//     避免 Chromium 自带新标签页跳到国内无法访问的 Google。
+func initialPageURL(engineKind string) string {
+	if engineKind == "msedge" {
+		return "chrome://newtab/"
+	}
+	return "https://www.bing.com/"
 }
 
 // prepareInitialBrowserPage 复用/创建页面并打开浏览器自己的默认新标签页

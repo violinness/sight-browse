@@ -5,7 +5,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 ASSETS="$HERE/assets"
-VERSION="1.3.2"
+VERSION="1.4.3"
 WINEXE="${1:-$ROOT/dist/sight-browse-$VERSION-windows.exe}"
 if [ ! -f "$WINEXE" ]; then
   echo "未找到 Windows 主程序: $WINEXE" >&2

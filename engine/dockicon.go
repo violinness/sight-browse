@@ -73,6 +73,9 @@ func chromeExecutable(app string) string {
 // ensureBrandedBrowser 准备并返回品牌化浏览器可执行文件路径；
 // 非 macOS 或找不到 Chromium 时返回空字符串（调用方回退到默认 Playwright 启动）。
 func ensureBrandedBrowser() string {
+	if runtime.GOOS == "windows" {
+		return ensureBrandedBrowserWindows()
+	}
 	if runtime.GOOS != "darwin" {
 		return ""
 	}

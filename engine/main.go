@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -43,6 +44,7 @@ func usage() {
   sight-browse token             打印本地 REST 令牌（给受信任的本地脚本使用）
   sight-browse quit              关闭正在运行的常驻实例（浏览器窗口与服务）
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
+  sight-browse agent <命令> ...   原生 Skill 桥接命令（无需 Python/Node；见 agent --help）
   sight-browse screenshot [文件]  内置页面截图（不依赖桌面截屏，窗口最小化也能拍）
   sight-browse serve             启动可视化面板 + REST API
   sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
@@ -50,7 +52,7 @@ func usage() {
 
 环境变量:
   BF_PORT           临时覆盖常驻端口（优先级高于配置文件）
-  BF_BROWSER        edge（默认，已安装 Edge 时）/ chromium（内置 Chromium 回退）
+  BF_BROWSER        chromium（默认，品牌化内核显示项目图标）/ edge（可选，系统 Edge）
   浏览器窗口         始终有头显示，任务完成后保持打开，不提供无头模式
   BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
   BF_SESSION        默认会话ID
@@ -105,6 +107,8 @@ func main() {
 		cmdQuit()
 	case "goal":
 		cmdGoal()
+	case "agent":
+		cmdAgent()
 	case "screenshot":
 		cmdScreenshot()
 	case "serve":
@@ -190,6 +194,7 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/goal", handleGoal)
 	mux.HandleFunc("/api/snapshot", handleSnapshot)
 	mux.HandleFunc("/api/screenshot", handleScreenshot)
+	mux.HandleFunc("/api/tool", handleTool)
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
 	mux.HandleFunc("/api/approval", handleApproval)
@@ -384,6 +389,24 @@ func handleSnapshot(w http.ResponseWriter, r *http.Request) {
 
 // handleClose 走完整退出路径（关浏览器 + 关服务 + 清锁），不再只关浏览器留后台进程。
 // 必须在响应写出后异步执行：同步 Shutdown 会中断当前请求导致客户端收不到回复。
+// handleTool：常驻实例内部执行的 MCP 工具调用入口（供 MCP 进程转发，复用同一窗口/会话）。
+func handleTool(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Name      string                 `json:"name"`
+		Arguments map[string]interface{} `json:"arguments"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	content, isErr := handleMCPToolCall(req.Name, req.Arguments)
+	writeJSON(w, map[string]interface{}{"content": content, "isError": isErr})
+}
+
 func handleClose(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 	go func() {

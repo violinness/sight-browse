@@ -12,7 +12,8 @@ import (
 
 // Microsoft Edge 内核支持：
 // 优先使用本机已安装的 Edge（Chromium 内核，默认新标签页为国内可用的 Bing/MSN），
-// 未安装时回退到 Playwright 内置 Chromium。可用 BF_BROWSER=chromium 强制回退。
+// macOS 默认使用品牌化 Chromium（项目图标 + Bing 启动页），其他平台优先系统 Edge；
+// 可用 BF_BROWSER=edge / chromium 强制指定。
 
 // edgeAppPath 返回本机 Microsoft Edge 的应用路径（macOS 为 .app，其他平台为可执行文件）。
 func edgeAppPath() string {
@@ -70,14 +71,15 @@ func edgeExecutable() string {
 func edgeAvailable() bool { return edgeExecutable() != "" }
 
 // activeBrowserEngine 返回实际使用的内核："msedge" 或 "chromium"。
-// 默认：已安装 Edge 时使用 Edge；BF_BROWSER=chromium 可强制使用内置 Chromium。
+// 默认：所有平台使用品牌化 Chromium（窗口/任务栏显示 Sight Browse 项目图标，
+// 启动页为 Bing，国内外均可访问）；可用 BF_BROWSER=edge 显式切到系统 Edge。
 func activeBrowserEngine() string {
 	want := strings.ToLower(strings.TrimSpace(os.Getenv("BF_BROWSER")))
-	if want == "chromium" {
+	if want == "edge" || want == "msedge" {
+		if edgeAvailable() {
+			return "msedge"
+		}
 		return "chromium"
-	}
-	if (want == "" || want == "edge" || want == "msedge") && edgeAvailable() {
-		return "msedge"
 	}
 	return "chromium"
 }

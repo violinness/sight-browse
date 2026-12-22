@@ -6,19 +6,19 @@
 
 ```bash
 # 搜索并列出价格
-sight.py goal '搜索 MacBook 并列出价格'
+sight-browse agent goal '搜索 MacBook 并列出价格'
 
 # 打开商品详情
-sight.py goal '搜索 MacBook 并打开详情'
+sight-browse agent goal '搜索 MacBook 并打开详情'
 
 # 登录（带凭据）
-sight.py goal '登录，用户名 demo 密码 secret'
+sight-browse agent goal '登录，用户名 demo 密码 secret'
 
 # 指定站点
-sight.py goal '搜索 iPhone 并列出价格' https://example.com/
+sight-browse agent goal '搜索 iPhone 并列出价格' https://example.com/
 
 # 带 session 保持状态
-sight.py goal '搜索 MacBook 并列出价格' mysession
+sight-browse agent goal '搜索 MacBook 并列出价格' mysession
 ```
 
 支持的意图：搜索 / 搜索并提取价格 / 搜索并打开详情 / 登录 / 提取信息 / 打开 URL。
@@ -29,7 +29,7 @@ sight.py goal '搜索 MacBook 并列出价格' mysession
 ## 搜索并提取信息
 
 ```bash
-sight.py run '{
+sight-browse agent run '{
   "task": "搜索商品并比价",
   "steps": [
     {"action": "navigate", "url": "https://example.com/"},
@@ -45,7 +45,7 @@ sight.py run '{
 ## 进入详情页
 
 ```bash
-sight.py run '{
+sight-browse agent run '{
   "task": "查看商品详情",
   "session_id": "shop",
   "steps": [
@@ -64,7 +64,7 @@ sight.py run '{
 sight-browse login https://internal.example.com work
 
 # 之后 agent 带登录态操作
-BF_PROFILE=work sight.py run '{
+BF_PROFILE=work sight-browse agent run '{
   "task": "查看工作台",
   "steps": [
     {"action": "navigate", "url": "https://internal.example.com/dashboard"},
@@ -77,19 +77,19 @@ BF_PROFILE=work sight.py run '{
 
 ```bash
 # 1. 打开并观察
-sight.py navigate https://example.com s1
+sight-browse agent navigate https://example.com s1
 # 2. 根据返回的精简结构，决定输入什么
-sight.py input "搜索框" "关键词" s1
+sight-browse agent input "搜索框" "关键词" s1
 # 3. 点击
-sight.py click "搜索" s1
+sight-browse agent click "搜索" s1
 # 4. 确认结果
-sight.py snapshot s1
+sight-browse agent snapshot s1
 ```
 
 ## 填表
 
 ```bash
-sight.py run '{
+sight-browse agent run '{
   "task": "填写注册表单",
   "steps": [
     {"action": "navigate", "url": "https://example.com/signup"},

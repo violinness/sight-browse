@@ -18,12 +18,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.3.2">★ 公开版本 v1.3.2 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.3">★ 公开版本 v1.4.3 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
 
-一个**单文件**浏览器执行引擎：AI 只需用一句话描述目标，引擎自动翻译成步骤、用真实 Edge（Chromium 内核，未安装 Edge 时自动回退内置 Chromium）批量执行，只回传精简结果。完全本地运行，**不依赖任何 API key 或外部服务**。
+一个**单文件**浏览器执行引擎：AI 只需用一句话描述目标，引擎自动翻译成步骤、用真实浏览器（macOS 默认品牌化 Chromium，Windows 默认系统 Edge）批量执行，只回传精简结果。完全本地运行，**不依赖任何 API key 或外部服务**。
 
 > ## 使用前请阅读：[LICENSE](./LICENSE) · [CONTRIBUTING](./CONTRIBUTING.md)
 >
@@ -41,21 +41,21 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.3.2
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.3
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.3.2-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.3.2-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；默认使用系统 Microsoft Edge 内核（未安装时回退内置 Chromium 并自动下载） |
-| **一份 Skill** | `dist/sight-browse-1.3.2-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
+| **安装包**（选一个） | `dist/sight-browse-1.4.3-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.3-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
+| **一份 Skill** | `dist/sight-browse-1.4.3-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
 
-1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。默认使用已安装的 Microsoft Edge 内核（打开 Edge 自己的本地化新标签页）；未安装 Edge 时首次启动会自动下载 Chromium（约 300MB，官方源失败自动切镜像）作为回退。
-2. 把 `sight-browse-1.3.2-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
-3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整 Edge 窗口（Microsoft Edge 内核；未安装 Edge 时回退 Chromium）：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
+1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。全平台默认使用品牌化 Chromium（窗口/Dock/任务栏显示 Sight Browse 项目图标，启动页为 Bing，国内外均可访问）。缺少浏览器运行时会在首次启动自动下载（官方源失败自动切镜像），也可用 `BF_BROWSER=edge` / `BF_BROWSER=chromium` 强制指定。
+2. 把 `sight-browse-1.4.3-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
+3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整浏览器窗口（带项目图标的 Sight Browse 窗口，启动页 Bing）：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
 > 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。
 > 从已安装的软件也可随时导出同源 Skill：`sight-browse skill [目标目录]`。
@@ -192,13 +192,13 @@ sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
 
-**不内置自定义起始页、面板与演示站** —— 使用 Edge 内核时打开就是 Edge 自己的默认新标签页（按地区自动切换：国内为 Bing/MSN，海外为对应地区 MSN）；回退 Chromium 时打开其内置新标签页。仅保留敏感操作所需的审批页。
+**不内置自定义起始页、面板与演示站** —— 默认窗口启动页为 Bing（国内外均可访问，不是自写页面）。仅保留敏感操作所需的审批页。
 
 **默认安全**。REST 只监听 `127.0.0.1`，每个 `/api` 请求都需随机本地令牌，禁用跨源通配符 CORS；任意 JS 执行默认关闭，需显式开启。导航在请求层前置校验（覆盖重定向、链接点击、新标签），而非只查起始 URL。所有响应都会脱敏凭据且绝不落盘。
 
 **浏览器始终以有头模式运行** —— 你会看到真实窗口打开页面、点击、输入，任务完成后窗口保持打开，不会自动关闭。不提供无头模式。
 
-常驻实例只允许一个：重复执行 `desktop`/`serve` 会复用已有窗口，不会多开、不会抢端口。页面视口跟随窗口实际尺寸；使用内置 Chromium 回退时 macOS Dock 显示项目图标（Edge 内核使用 Edge 自身的系统图标）。端口可用 `sight-browse port <端口>` 或 `~/.sight-browse/config.json` 配置（默认 18764，刻意避开 8080），`BF_PORT` 可临时覆盖。Skill 会自动读取同一端口。常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_BROWSER`（已安装 Edge 时默认使用 `edge`；设置 `chromium` 可强制使用内置回退）。
+常驻实例只允许一个：重复执行 `desktop`/`serve` 会复用已有窗口，不会多开、不会抢端口。页面视口跟随窗口实际尺寸；全平台默认使用品牌化 Chromium，Dock/任务栏显示项目图标（`BF_BROWSER=edge` 时使用系统 Edge 图标）。端口可用 `sight-browse port <端口>` 或 `~/.sight-browse/config.json` 配置（默认 18764，刻意避开 8080），`BF_PORT` 可临时覆盖。Skill 会自动读取同一端口。常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_BROWSER`（默认 `chromium`；设为 `edge` 可切换到系统 Edge）。
 
 ---
 

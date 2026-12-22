@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
 // cmdMCP 启动 stdio MCP server。Claude/Cursor 等 Agent 通过它调用浏览器。
@@ -248,23 +250,57 @@ func handleMCP(req mcpRequest) mcpResponse {
 			Arguments map[string]interface{} `json:"arguments"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		if p.Name == "browse_screenshot" {
-			content, isErr := executeMCPScreenshot(p.Arguments)
+		// 若本机已有常驻桌面实例，把工具调用转发过去，复用用户眼前的同一个窗口与会话，
+		// 避免 MCP 进程再启动第二个浏览器实例（同一个持久化 profile 会被锁住而失败）。
+		if content, isErr, ok := proxyToolCallToServe(p.Name, p.Arguments); ok {
 			base.Result = map[string]interface{}{
 				"content": content,
 				"isError": isErr,
 			}
 			return base
 		}
-		text, isErr := executeMCPTool(p.Name, p.Arguments)
+		content, isErr := handleMCPToolCall(p.Name, p.Arguments)
 		base.Result = map[string]interface{}{
-			"content": []map[string]interface{}{{"type": "text", "text": text}},
+			"content": content,
 			"isError": isErr,
 		}
 	default:
 		base.Error = &mcpError{Code: -32601, Message: "method not found: " + req.Method}
 	}
 	return base
+}
+
+func handleMCPToolCall(name string, args map[string]interface{}) ([]map[string]interface{}, bool) {
+	if name == "browse_screenshot" {
+		return executeMCPScreenshot(args)
+	}
+	text, isErr := executeMCPTool(name, args)
+	return []map[string]interface{}{{"type": "text", "text": text}}, isErr
+}
+
+// proxyToolCallToServe 把 MCP 工具调用转发给正在运行的常驻实例（serve/desktop）。
+// 返回 ok=false 表示没有常驻实例或转发失败，调用方回退到进程内直接执行。
+func proxyToolCallToServe(name string, args map[string]interface{}) ([]map[string]interface{}, bool, bool) {
+	if !agentServeAlive() {
+		return nil, false, false
+	}
+	body, _ := json.Marshal(map[string]interface{}{"name": name, "arguments": args})
+	res, err := agentHTTP(http.MethodPost, "/api/tool", body, 180*time.Second)
+	if err != nil {
+		return nil, false, false
+	}
+	content, ok := res["content"].([]interface{})
+	if !ok && res["content"] != nil {
+		return nil, false, false
+	}
+	out := make([]map[string]interface{}, 0, len(content))
+	for _, item := range content {
+		if m, ok := item.(map[string]interface{}); ok {
+			out = append(out, m)
+		}
+	}
+	isErr, _ := res["isError"].(bool)
+	return out, isErr, true
 }
 
 func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
