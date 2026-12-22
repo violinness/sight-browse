@@ -19,7 +19,7 @@ sight-browse Skill 桥接脚本。
   sight.py tab-close <index>             # 关闭标签页
   sight.py tab-group <组名>              # 逻辑分组当前标签页
   sight.py download <按钮名> [目录]       # 点击触发下载并保存到本机
-  sight.py upload <输入框名> <本地文件>   # 上传本地文件到页面
+  sight.py upload <输入框名> <本地文件> [selector]  # 上传；可选 CSS selector 精确定位上传框
   sight.py login-status                  # 查询登录态
   sight.py trust-status                  # 查询信任与合规策略（只读）
   sight.py setup                          # 配置 MCP 客户端
@@ -268,7 +268,8 @@ def main():
                     "download": {"action": "download", "target": argv[1] if len(argv) > 1 else "",
                                  "value": argv[2] if len(argv) > 2 else ""},
                     "upload": {"action": "upload", "target": argv[1] if len(argv) > 1 else "",
-                               "file": argv[2] if len(argv) > 2 else ""},
+                               "file": argv[2] if len(argv) > 2 else "",
+                               "selector": argv[3] if len(argv) > 3 else ""},
                 }[cmd]
                 res = rest_task({"task": cmd, "session_id": sid, "steps": [act],
                                  "options": {"compact_dom": True}})

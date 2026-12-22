@@ -98,7 +98,7 @@ sight.py tab-select <index>            # 切换标签页
 sight.py tab-close <index>             # 关闭标签页
 sight.py tab-group <组名>              # 按名称给当前标签做逻辑分组
 sight.py download <按钮名> [目录]       # 触发下载并保存到本机（默认 ~/Downloads）
-sight.py upload <输入框名> <本地文件>   # 把本地文件上传到页面
+sight.py upload <输入框名> <本地文件> [selector]  # 上传；多个上传框时用 CSS selector 精确定位
 ```
 
 跨多个标签页比价、对比资料时，优先一次 `tabs-read`，不要逐页 `navigate` + `snapshot`。
