@@ -1,0 +1,149 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// 单实例锁：保证本机只有一个常驻 desktop/serve 进程与一个端口，
+// 避免多开窗口、抢占端口，并让 Agent 明确知道要控制哪一个实例。
+type instanceInfo struct {
+	PID       int    `json:"pid"`
+	Port      int    `json:"port"`
+	StartedAt string `json:"started_at"`
+	Version   string `json:"version"`
+}
+
+func instanceFile() string { return filepath.Join(configDir(), "instance.json") }
+
+func writeInstance(info instanceInfo) error {
+	if err := os.MkdirAll(configDir(), 0700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(info, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(instanceFile(), b, 0600)
+}
+
+func readInstance() *instanceInfo {
+	b, err := os.ReadFile(instanceFile())
+	if err != nil {
+		return nil
+	}
+	var info instanceInfo
+	if json.Unmarshal(b, &info) != nil || info.PID <= 0 {
+		return nil
+	}
+	return &info
+}
+
+func removeInstance() { _ = os.Remove(instanceFile()) }
+
+// processAlive 判断 PID 是否仍是本机的活进程。
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	return p.Signal(nil) == nil
+}
+
+// portInUse 判断端口是否已有服务监听。
+func portInUse(port int) bool {
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return true
+	}
+	_ = ln.Close()
+	return false
+}
+
+// findRunningInstance 探测本机是否已有 sight-browse 常驻服务。
+// 除了锁文件，还扫描已知端口（兼容旧版本没有 instance.json 的情况），
+// 避免升级后开出第二个窗口。
+func findRunningInstance() *instanceInfo {
+	ports := []int{defaultPort, 8080, 3000, 5000}
+	if info := readInstance(); info != nil && processAlive(info.PID) {
+		ports = append([]int{info.Port}, ports...)
+	}
+	for _, p := range ports {
+		resp, err := httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d/api/health", p))
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 {
+			continue
+		}
+		info := readInstance()
+		if info == nil || info.Port != p {
+			info = &instanceInfo{Port: p, Version: "existing"}
+		}
+		return info
+	}
+	return nil
+}
+
+// acquireInstance 尝试成为唯一常驻实例。
+// 返回 (已有实例信息, 是否由本进程获得锁)。
+func acquireInstance(port int) (*instanceInfo, bool) {
+	if info := findRunningInstance(); info != nil {
+		return info, false // 已有活的常驻实例：不新开窗口、不抢端口
+	}
+	if info := readInstance(); info != nil {
+		removeInstance() // 陈旧锁，清理
+	}
+	// 端口被别的进程占用也不是我们的实例，礼貌退出，避免误抢。
+	if portInUse(port) {
+		return &instanceInfo{Port: port}, false
+	}
+	info := instanceInfo{
+		PID:       os.Getpid(),
+		Port:      port,
+		StartedAt: time.Now().Format(time.RFC3339),
+		Version:   appVersion,
+	}
+	if err := writeInstance(info); err != nil {
+		fmt.Fprintln(os.Stderr, "写入实例锁失败:", err)
+	}
+	return nil, true
+}
+
+// cmdInstance 查看当前常驻实例，供用户/Agent 确认"该控制哪一个"。
+func cmdInstance() {
+	info := readInstance()
+	if info == nil {
+		fmt.Println("当前没有常驻实例。运行 sight-browse desktop 启动。")
+		return
+	}
+	alive := processAlive(info.PID)
+	fmt.Printf("常驻实例: PID=%d 端口=%d 版本=%s 状态=%s\n",
+		info.PID, info.Port, info.Version, map[bool]string{true: "运行中", false: "已停止"}[alive])
+	fmt.Printf("控制地址: http://127.0.0.1:%d/\n", info.Port)
+	fmt.Printf("锁文件: %s\n", instanceFile())
+}
+
+// httpClient 用于本机健康探测，短超时避免拖慢启动。
+var httpClient = &http.Client{Timeout: 500 * time.Millisecond}
+
+// instanceURLOf 返回已运行实例的可访问地址。
+func instanceURLOf(info *instanceInfo) string {
+	return "http://127.0.0.1:" + strconv.Itoa(info.Port)
+}
+
+// isLocalURL 供静态资源判断，避免把相对路径当外链。
+func isLocalURL(s string) bool {
+	return strings.HasPrefix(s, "http://127.0.0.1") || strings.HasPrefix(s, "http://localhost")
+}

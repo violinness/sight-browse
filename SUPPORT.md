@@ -13,6 +13,7 @@ sight-browse is distributed as a public source-available release. This repositor
 | Agent cannot find the browser | Restart your Agent / MCP client after installation. Verify with `sight-browse setup` or check `mcpServers` in your client config. |
 | A site is blocked as unauthorized | After confirming you are allowed to use it, run `sight-browse allow <domain>` as yourself. Agents cannot authorize sites on their own. Review with `sight-browse trust`. |
 | A purchase / submit / message click is paused | This is the human approval gate. Review the visible browser window and run `sight-browse approve [once\|always]` or `sight-browse reject`. |
+| Port / duplicate instance | Run `sight-browse instance` to see the single running instance; change with `sight-browse port <port>` then restart. Duplicate launches reuse the existing window. |
 | Browser window closed | Double-click **Sight Browse** or run `sight-browse desktop`. The window is always headed and never auto-closes. |
 | Need the Skill for another Agent | Run `sight-browse skill [directory]` to export the exact Skill version bundled with your installed binary, or download `sight-browse-skill.zip` from [Releases](https://github.com/violinness/sight-browse/releases/latest). |
 

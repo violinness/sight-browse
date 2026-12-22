@@ -6,7 +6,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,13 +35,15 @@ func usage() {
   sight-browse approve [once|always]  批准待确认的敏感操作
   sight-browse reject            拒绝待确认的敏感操作
   sight-browse trust             查看信任与合规策略、已授权域名
+  sight-browse port [端口]        查看/设置常驻服务端口（默认 18764，避开 8080）
+  sight-browse instance          查看当前唯一的常驻实例与其控制地址
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
-  sight-browse serve             启动可视化面板 + REST API（默认端口 8080）
+  sight-browse serve             启动可视化面板 + REST API
   sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
   sight-browse version           显示版本
 
 环境变量:
-  BF_PORT           serve 端口，默认 8080
+  BF_PORT           临时覆盖常驻端口（优先级高于配置文件）
   BF_BROWSER        chromium（默认）/ firefox / webkit
   浏览器窗口         始终有头显示，任务完成后保持打开，不提供无头模式
   BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
@@ -84,6 +89,10 @@ func main() {
 		cmdReject()
 	case "trust":
 		cmdTrust()
+	case "port":
+		cmdPort()
+	case "instance":
+		cmdInstance()
 	case "goal":
 		cmdGoal()
 	case "serve":
@@ -139,8 +148,27 @@ func cmdDesktop() {
 }
 
 func startServe(openDesktop bool) {
+	portNum, portSource := resolvePort()
+	// 单实例：已有常驻实例时不再新开窗口/抢占端口，直接复用。
+	if info, acquired := acquireInstance(portNum); !acquired {
+		url := instanceURLOf(info)
+		if info.PID > 0 {
+			fmt.Printf("sight-browse 已在运行（PID %d，端口 %d），本次不重复启动。\n", info.PID, info.Port)
+		} else {
+			fmt.Printf("端口 %d 已被其他程序占用，请用 sight-browse port <其他端口> 更换后重试。\n", portNum)
+		}
+		fmt.Printf("控制地址: %s/\n", url)
+		fmt.Println("可用 sight-browse instance 查看当前实例。")
+		if openDesktop && info.PID > 0 {
+			activateExistingWindow(url + "/start.html")
+		}
+		return
+	}
+	defer removeInstance()
+
 	engine = newEngine()
-	port := envOr("BF_PORT", "8080")
+	port := strconv.Itoa(portNum)
+	_ = portSource
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", handleHealth)
@@ -190,6 +218,17 @@ func startServe(openDesktop bool) {
 	if err := http.ListenAndServe(":"+port, withCORS(mux)); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// activateExistingWindow 在已有实例时激活它的窗口（不新开窗口、不抢端口）。
+func activateExistingWindow(url string) {
+	if runtime.GOOS != "darwin" {
+		_ = exec.Command("open", url).Run()
+		return
+	}
+	// macOS：优先激活已运行的 Sight Browse 应用，再让浏览器打开起始页。
+	_ = exec.Command("open", "-a", "Sight Browse").Run()
+	_ = exec.Command("open", url).Run()
 }
 
 func envOr(k, def string) string {

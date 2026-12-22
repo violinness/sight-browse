@@ -277,14 +277,17 @@ func printUsageNotice() {
 // 供 health 接口展示运行时版本。
 func runtimeHealth() map[string]interface{} {
 	st := inspectRuntime()
+	port, portSource := resolvePort()
 	return map[string]interface{}{
-		"status":       "ok",
-		"engine":       "sight-browse",
-		"version":      appVersion,
-		"browser":      browserName(),
-		"driver":       driverVersion,
-		"driver_ready": st.DriverReady,
+		"status":        "ok",
+		"engine":        "sight-browse",
+		"version":       appVersion,
+		"port":          port,
+		"port_source":   portSource,
+		"instance":      readInstance(),
+		"browser":       browserName(),
+		"driver":        driverVersion,
+		"driver_ready":  st.DriverReady,
 		"browser_ready": st.BrowserReady,
 	}
 }
-

@@ -82,7 +82,7 @@ func TestCompilerUsefulness(t *testing.T) {
 	// Playbook 二次命中测试
 	fmt.Println("\n========== Playbook 操作记忆测试 ==========")
 	goal := "帮我搜索 MacBook"
-	_ = c.Compile(GoalRequest{Goal: goal, SessionID: "pb1"}) // 首次
+	_ = c.Compile(GoalRequest{Goal: goal, SessionID: "pb1"})       // 首次
 	second := c.Compile(GoalRequest{Goal: goal, SessionID: "pb2"}) // 再次
 	fmt.Printf("第二次相同目标 source=%s compile_tokens=%d steps=%d\n",
 		second.Source, second.CompileTokens, len(second.Task.Steps))

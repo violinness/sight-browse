@@ -71,7 +71,7 @@ type mcpTool struct {
 
 var mcpTools = []mcpTool{
 	{
-		Name: "browse_goal",
+		Name:        "browse_goal",
 		Description: "【最省token，推荐】用一句自然语言描述目标，引擎自动翻译成步骤并批量执行。支持搜索、登录、打开详情、提取信息等。例：'搜索 MacBook 并列出价格'、'登录，用户名 demo 密码 secret'。相同目标第二次会命中操作记忆，零编译token。只需传 goal，不用写 steps。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -84,7 +84,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_run_task",
+		Name:        "browse_run_task",
 		Description: "一次提交多步骤浏览器任务，引擎批量执行后返回精简结果。支持 navigate/input/click/wait/scroll/extract。AI 一次调用完成整套操作，显著降低 token 消耗。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -96,11 +96,11 @@ var mcpTools = []mcpTool{
 						"type": "object",
 						"properties": map[string]interface{}{
 							"action": map[string]interface{}{"type": "string", "enum": []string{"navigate", "input", "click", "wait", "scroll", "extract", "tabs", "tab_open", "tab_select", "tab_close", "tabs_read", "tab_group", "download", "upload"}},
-							"url": map[string]interface{}{"type": "string", "description": "navigate / tab_open 的目标 URL"},
+							"url":    map[string]interface{}{"type": "string", "description": "navigate / tab_open 的目标 URL"},
 							"target": map[string]interface{}{"type": "string", "description": "语义目标，如 搜索框 / 登录按钮"},
-							"value": map[string]interface{}{"type": "string", "description": "input 的输入值；download 时为保存目录"},
-							"file": map[string]interface{}{"type": "string", "description": "upload 时的本地文件路径"},
-							"index": map[string]interface{}{"type": "integer", "description": "tab_select / tab_close 的标签索引"},
+							"value":  map[string]interface{}{"type": "string", "description": "input 的输入值；download 时为保存目录"},
+							"file":   map[string]interface{}{"type": "string", "description": "upload 时的本地文件路径"},
+							"index":  map[string]interface{}{"type": "integer", "description": "tab_select / tab_close 的标签索引"},
 						},
 						"required": []string{"action"},
 					},
@@ -111,7 +111,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_navigate",
+		Name:        "browse_navigate",
 		Description: "打开一个 URL 并返回精简页面结构。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -123,7 +123,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_snapshot",
+		Name:        "browse_snapshot",
 		Description: "返回当前页面的精简可访问性结构（只含交互元素，低 token）。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -133,7 +133,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_click",
+		Name:        "browse_click",
 		Description: "按语义名称点击按钮或链接。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -145,7 +145,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_input",
+		Name:        "browse_input",
 		Description: "按语义名称或 placeholder 向输入框填值。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -158,7 +158,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_login_status",
+		Name:        "browse_login_status",
 		Description: "查询当前使用的登录态 profile 及其是否已保存登录态。操作需要登录的站点前可先调用。",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
@@ -166,7 +166,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_trust_status",
+		Name:        "browse_trust_status",
 		Description: "只读查询信任与合规策略（逐站授权列表、限速、robots 规则说明）。遇到未授权域名时请把提示转达给用户，由用户本人运行 sight-browse allow <域名>，Agent 不可自行授权。",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
@@ -174,7 +174,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_tabs",
+		Name:        "browse_tabs",
 		Description: "管理可见浏览器窗口中的标签页：list 列出、open 新开、select 切换、close 关闭、group 逻辑分组。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -188,7 +188,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_tabs_read",
+		Name:        "browse_tabs_read",
 		Description: "一次读取所有已打开标签页的精简内容并汇总（对标 ChatGPT 的 @chrome 跨页读取），只需一次调用、低 token。",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
@@ -196,7 +196,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "browse_file",
+		Name:        "browse_file",
 		Description: "下载当前页面文件到本机（默认 ~/Downloads）或把本地文件上传到页面文件输入框。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
@@ -308,7 +308,7 @@ func executeMCPTool(name string, args map[string]interface{}) (string, bool) {
 
 	case "browse_input":
 		task := Task{Name: "input", SessionID: sid,
-			Steps: []Step{{Action: "input", Target: strArg(args, "target"), Value: strArg(args, "value")}},
+			Steps:   []Step{{Action: "input", Target: strArg(args, "target"), Value: strArg(args, "value")}},
 			Options: DefaultOptions()}
 		res := engine.Execute(task)
 		out := fmt.Sprintf("输入完成\n%s", res.Final.CompactJSON)

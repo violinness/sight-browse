@@ -14,10 +14,10 @@ import (
 // 可见浏览器审批页或终端批准；超时自动拒绝，绝不静默执行。
 
 const (
-	approvalPending       = "pending"
-	approvalApprovedOnce  = "approved_once"
+	approvalPending        = "pending"
+	approvalApprovedOnce   = "approved_once"
 	approvalApprovedAlways = "approved_always"
-	approvalRejected      = "rejected"
+	approvalRejected       = "rejected"
 )
 
 var sensitiveKeywords = []string{

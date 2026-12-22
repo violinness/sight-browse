@@ -88,7 +88,7 @@ BF_PROFILE=work ./sight-browse mcp    # 或 serve
 **用法 B：自己测试 / 看面板**
 ```bash
 ./sight-browse serve
-# 打开 http://localhost:8080/
+# 打开 http://localhost:18764/
 ```
 
 ---
@@ -110,7 +110,7 @@ sight-browse version           显示程序版本与驱动版本
 **浏览器内核不是内置的**：12MB 二进制只含引擎与驱动，首次 `init` 会从 Playwright 下载 Chromium（约 300MB+）到系统缓存；下载后完全离线可用。`update` 补齐/修复到当前二进制绑定的版本；要升级到更新的 Chromium 版本，需同步升级 sight-browse 二进制（版本绑定保证各机器行为一致）。若官方 CDN 下载失败，会自动切换国内镜像重试；也可通过 `PLAYWRIGHT_DOWNLOAD_HOST` 手动指定源。
 
 环境变量：
-- `BF_PORT`：serve 端口，默认 8080
+- `BF_PORT`：常驻服务端口，默认 18764（避开 8080）
 - `BF_PROFILE`：使用哪个登录态 profile（与 login 时的名字一致，agent 自动带登录态）
 - `BF_MODE=model`：用内置模拟页面（不启动真浏览器，仅本地演示用）
 - `BF_BROWSER`：chromium/firefox/webkit
@@ -213,24 +213,24 @@ Agent 只需传一句自然语言，不用写步骤：
 
 ```bash
 # 一句话目标（推荐，引擎自动翻译）
-curl -X POST http://localhost:8080/api/goal \
+curl -X POST http://localhost:18764/api/goal \
   -H 'Content-Type: application/json' \
   -d '{"goal":"搜索 MacBook 并列出价格"}'
 
 # 手写 steps 执行任务
-curl -X POST http://localhost:8080/api/task \
+curl -X POST http://localhost:18764/api/task \
   -H 'Content-Type: application/json' \
   -d '{"task":"搜索","steps":[{"action":"navigate","url":"https://example.com"}]}'
 
 # 当前会话页面快照
-curl 'http://localhost:8080/api/snapshot?session_id=xxx'
+curl 'http://localhost:18764/api/snapshot?session_id=xxx'
 
 # 效果对比数据
-curl -X POST http://localhost:8080/api/compare \
+curl -X POST http://localhost:18764/api/compare \
   -H 'Content-Type: application/json' -d '{...}'
 
 # 预设任务列表
-curl http://localhost:8080/api/presets
+curl http://localhost:18764/api/presets
 ```
 
 ---

@@ -106,7 +106,7 @@ Agent 会看到 11 个工具：
 ### 方式 C：REST API
 
 ```bash
-curl -X POST http://localhost:8080/api/goal \
+curl -X POST http://localhost:18764/api/goal \
   -H 'Content-Type: application/json' \
   -d '{"goal":"搜索 MacBook 并列出价格"}'
 ```
@@ -177,14 +177,16 @@ sight-browse approve [once|always]  批准待确认的敏感操作
 sight-browse reject            拒绝待确认的敏感操作
 sight-browse trust             查看信任与合规策略
 sight-browse goal "<目标>"      一句话目标，自动翻译执行
-sight-browse serve             面板 + REST API（默认 8080）
+sight-browse serve             面板 + REST API（默认 18764）
+sight-browse port [端口]        查看/设置常驻端口（默认 18764）
+sight-browse instance          查看当前唯一实例与控制地址
 sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
 
 **浏览器始终以有头模式运行** —— 你会看到真实窗口打开页面、点击、输入，任务完成后窗口保持打开，不会自动关闭。不提供无头模式。
 
-常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_BROWSER`。
+常驻实例只允许一个：重复执行 `desktop`/`serve` 会复用已有窗口，不会多开、不会抢端口。页面视口跟随窗口实际尺寸；macOS 上 Dock 显示项目图标（不再是谷歌图标）。端口可用 `sight-browse port <端口>` 或 `~/.sight-browse/config.json` 配置（默认 18764，刻意避开 8080），`BF_PORT` 可临时覆盖。Skill 会自动读取同一端口。常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_BROWSER`。
 
 ---
 

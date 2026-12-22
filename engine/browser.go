@@ -116,7 +116,7 @@ func noiseBlock(prefix string, n int) []*Node {
 	for i := 0; i < n; i++ {
 		out = append(out, &Node{
 			ID: fmt.Sprintf("%s-noise-%d", prefix, i), Tag: "div", Role: "",
-			Text: fmt.Sprintf("推荐内容 %d · 广告位 · 相关链接 · -footer-%d", i, i),
+			Text:    fmt.Sprintf("推荐内容 %d · 广告位 · 相关链接 · -footer-%d", i, i),
 			Visible: true, Enabled: true, Noise: true,
 		})
 	}
@@ -251,11 +251,15 @@ func (d *MockDriver) Find(page *Page, target, selector string, smart bool) (*Nod
 	}
 
 	strategies := []struct {
-		name string
+		name  string
 		match func(*Node) bool
 	}{
-		{"placeholder", func(n *Node) bool { return roleMatches(n, er) && n.Placeholder != "" && strings.Contains(n.Placeholder, nt) }},
-		{"aria-label/name", func(n *Node) bool { return roleMatches(n, er) && n.Name != "" && strings.Contains(normalize(n.Name), nt) }},
+		{"placeholder", func(n *Node) bool {
+			return roleMatches(n, er) && n.Placeholder != "" && strings.Contains(n.Placeholder, nt)
+		}},
+		{"aria-label/name", func(n *Node) bool {
+			return roleMatches(n, er) && n.Name != "" && strings.Contains(normalize(n.Name), nt)
+		}},
 		{"text", func(n *Node) bool { return roleMatches(n, er) && n.Text != "" && strings.Contains(n.Text, nt) }},
 		{"fuzzy", func(n *Node) bool {
 			// 字符级模糊：目标词的每个字符都能在元素属性里找到

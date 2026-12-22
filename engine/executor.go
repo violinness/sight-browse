@@ -20,7 +20,7 @@ type SessionState struct {
 type Engine struct {
 	driver        PageDriver
 	mu            sync.Mutex
-	execMu        sync.Mutex // 单可见窗口：同一时刻只允许一个任务驱动浏览器
+	execMu        sync.Mutex               // 单可见窗口：同一时刻只允许一个任务驱动浏览器
 	sessions      map[string]*SessionState // sessionID -> 状态
 	activeSession string                   // 当前底层窗口绑定的会话
 }
@@ -192,8 +192,8 @@ func (e *Engine) Execute(task Task) TaskResult {
 		snap = driver.Snapshot(page, opts.CompactDOM)
 		sortElements(snap.Elements)
 		snap.CompactJSON = mustJSON(struct {
-			U string      `json:"u"`
-			E []Element   `json:"e"`
+			U string    `json:"u"`
+			E []Element `json:"e"`
 		}{U: snap.URL, E: snap.Elements})
 
 		h := hashString(snap.CompactJSON)

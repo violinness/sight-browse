@@ -14,13 +14,14 @@ import (
 // PwGoDriver 用 playwright-go 直接驱动 Chromium，无需外部 Node 进程。
 // 这是"零依赖单文件"方案的核心：编译进二进制，运行时只需浏览器（init 自动下载）。
 type PwGoDriver struct {
-	pw        *playwright.Playwright
-	context   playwright.BrowserContext
-	page      playwright.Page
-	mu        sync.Mutex
-	started   bool
-	profile   string // 持久化 profile 名，登录态存于此目录
-	persist   bool   // 是否用持久化上下文（保存登录态）
+	pw      *playwright.Playwright
+	browser playwright.Browser // 保留浏览器实例，供运行时更换 Dock 图标等
+	context playwright.BrowserContext
+	page    playwright.Page
+	mu      sync.Mutex
+	started bool
+	profile string // 持久化 profile 名，登录态存于此目录
+	persist bool   // 是否用持久化上下文（保存登录态）
 }
 
 // profileDir 返回 profile 存储目录。
@@ -70,6 +71,8 @@ func (d *PwGoDriver) EnsureStarted() error {
 	if err != nil {
 		return fmt.Errorf("启动 playwright: %w", err)
 	}
+	// macOS：在启动前把 Chrome for Testing 的图标换成项目图标，Dock 才不会显示谷歌图标。
+	applyDockIcon()
 	// 始终以有头模式启动：浏览器窗口常驻可见，用户能随时看到自动化的全过程。
 	browser, err := pw.Chromium.Launch(playwright.BrowserTypeLaunchOptions{
 		Headless: playwright.Bool(false),
@@ -79,7 +82,9 @@ func (d *PwGoDriver) EnsureStarted() error {
 		return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
 	}
 
-	ctxOpts := playwright.BrowserNewContextOptions{}
+	// NoViewport=true：页面视口跟随窗口实际大小，用户拖动窗口时页面同步重排，
+	// 不再固定 1280x720（这正是"调窗口大小页面不变"的根因）。
+	ctxOpts := playwright.BrowserNewContextOptions{NoViewport: playwright.Bool(true)}
 	// 与 GPT 对齐的诚实身份：读取真实 Chromium UA 后追加 SightBrowse 标识，不伪造平台/版本。
 	if probe, e := browser.NewContext(); e == nil {
 		if p, e := probe.NewPage(); e == nil {
@@ -112,7 +117,7 @@ func (d *PwGoDriver) EnsureStarted() error {
 		pw.Stop()
 		return err
 	}
-	d.pw, d.context, d.page, d.started = pw, ctx, page, true
+	d.pw, d.browser, d.context, d.page, d.started = pw, browser, ctx, page, true
 	return nil
 }
 
@@ -127,6 +132,7 @@ func (d *PwGoDriver) Close() {
 		d.pw.Stop()
 	}
 	d.started = false
+	d.browser = nil
 }
 
 // KeepWindowOpen 让有头浏览器窗口保持打开，直到用户手动关闭窗口。

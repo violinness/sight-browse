@@ -223,7 +223,7 @@ func (t *TrustStore) SetGrant(domain, action string) (string, error) {
 type AccessDecision struct {
 	Allowed bool   `json:"allowed"`
 	Domain  string `json:"domain"`
-	Via     string `json:"via,omitempty"`   // local / user_allow / robots
+	Via     string `json:"via,omitempty"` // local / user_allow / robots
 	Reason  string `json:"reason,omitempty"`
 }
 

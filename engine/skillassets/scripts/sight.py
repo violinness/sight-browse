@@ -36,7 +36,30 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-SERVE_URL = os.environ.get("SIGHT_BROWSE_URL") or os.environ.get("BROWSEFORGE_URL") or "http://127.0.0.1:8080"
+CONFIG_PATH = os.path.expanduser("~/.sight-browse/config.json")
+
+
+def _configured_port():
+    """读取软件与 Skill 共用的端口配置，默认 18764（刻意避开 8080）。"""
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            port = int(json.load(f).get("port", 0))
+            if 1024 <= port <= 65535:
+                return port
+    except Exception:
+        pass
+    return 18764
+
+
+def serve_url():
+    """常驻服务地址：环境变量 > 配置文件 > 默认端口。"""
+    env = os.environ.get("SIGHT_BROWSE_URL") or os.environ.get("BROWSEFORGE_URL")
+    if env:
+        return env.rstrip("/")
+    return "http://127.0.0.1:%d" % _configured_port()
+
+
+SERVE_URL = serve_url()
 
 # 二进制查找顺序：环境变量 → PATH → 常见安装位置
 COMMON_PATHS = [

@@ -22,21 +22,21 @@ import (
 
 // GoalRequest 是 agent/用户提交的"一句话目标"。
 type GoalRequest struct {
-	Goal        string            `json:"goal"`                   // 自然语言目标
-	URL         string            `json:"url,omitempty"`          // 起始 URL，默认演示站
-	SessionID   string            `json:"session_id,omitempty"`   // 会话ID
-	Credentials map[string]string `json:"credentials,omitempty"`  // 可选登录凭据
+	Goal        string            `json:"goal"`                  // 自然语言目标
+	URL         string            `json:"url,omitempty"`         // 起始 URL，默认演示站
+	SessionID   string            `json:"session_id,omitempty"`  // 会话ID
+	Credentials map[string]string `json:"credentials,omitempty"` // 可选登录凭据
 }
 
 // CompiledGoal 是编译结果，透明展示"引擎如何拆解目标"。
 type CompiledGoal struct {
 	Goal          string `json:"goal"`
 	StartURL      string `json:"start_url,omitempty"` // 编译时使用的起始URL（参与记忆键）
-	Intent        string `json:"intent"`          // 识别出的意图
-	Source        string `json:"source"`          // rule | playbook
-	CompileTokens int    `json:"compile_tokens"`  // 编译消耗的 token（rule/playbook=0）
-	Explanation   string `json:"explanation"`     // 人类可读拆解说明
-	Task          Task   `json:"task"`            // 编译出的可执行任务
+	Intent        string `json:"intent"`              // 识别出的意图
+	Source        string `json:"source"`              // rule | playbook
+	CompileTokens int    `json:"compile_tokens"`      // 编译消耗的 token（rule/playbook=0）
+	Explanation   string `json:"explanation"`         // 人类可读拆解说明
+	Task          Task   `json:"task"`                // 编译出的可执行任务
 }
 
 // Compiler 持有 playbook（操作记忆）。
@@ -142,9 +142,9 @@ func unicodeIsLetterOrDigit(r rune) bool {
 
 // 意图触发词（长的排前面，优先匹配）。
 var (
-	loginTriggers  = []string{"登录", "登陆", "login", "sign in", "signin", "登入"}
-	searchTriggers = []string{"搜索一下", "搜一下", "搜索", "搜搜", "查找", "查一下", "查查", "搜", "查", "search for", "search", "find", "look up"}
-	detailTriggers = []string{"详情", "打开", "进入", "点开", "detail", "open", "查看商品"}
+	loginTriggers   = []string{"登录", "登陆", "login", "sign in", "signin", "登入"}
+	searchTriggers  = []string{"搜索一下", "搜一下", "搜索", "搜搜", "查找", "查一下", "查查", "搜", "查", "search for", "search", "find", "look up"}
+	detailTriggers  = []string{"详情", "打开", "进入", "点开", "detail", "open", "查看商品"}
 	extractTriggers = []string{"价格", "多少钱", "列出", "报告", "提取", "有哪些", "price", "list", "what are"}
 )
 
@@ -332,10 +332,18 @@ func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[stri
 	case "login":
 		user := params["user"]
 		pass := params["pass"]
-		if user == "" { user = "demo" }
-		if pass == "" { pass = "secret" }
-		if v := req.Credentials["user"]; v != "" { user = v }
-		if v := req.Credentials["pass"]; v != "" { pass = v }
+		if user == "" {
+			user = "demo"
+		}
+		if pass == "" {
+			pass = "secret"
+		}
+		if v := req.Credentials["user"]; v != "" {
+			user = v
+		}
+		if v := req.Credentials["pass"]; v != "" {
+			pass = v
+		}
 		loginURL := strings.TrimSuffix(startURL, "/") + "/login"
 		steps = []Step{
 			{Action: "navigate", URL: loginURL},
@@ -361,6 +369,6 @@ func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[stri
 	return CompiledGoal{
 		Goal: req.Goal, Intent: intent, Source: "rule", CompileTokens: 0,
 		Explanation: expl,
-		Task: Task{Name: req.Goal, SessionID: req.SessionID, Options: DefaultOptions(), Steps: steps},
+		Task:        Task{Name: req.Goal, SessionID: req.SessionID, Options: DefaultOptions(), Steps: steps},
 	}
 }

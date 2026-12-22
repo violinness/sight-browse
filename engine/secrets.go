@@ -12,7 +12,7 @@ const redacted = "***"
 
 var (
 	// 同时覆盖「密码: xxx」与「密码 xxx」两种自然语言写法，与 detectIntent 提取口径一致。
-	secretPattern = regexp.MustCompile(`(?i)(密码|口令|password|passwd|pwd|secret|token|access[_-]?key)\s*[:：=]?\s*([^\s，,。；;!！?？]+)`)
+	secretPattern  = regexp.MustCompile(`(?i)(密码|口令|password|passwd|pwd|secret|token|access[_-]?key)\s*[:：=]?\s*([^\s，,。；;!！?？]+)`)
 	secretKeyWords = []string{"密码", "口令", "password", "passwd", "pwd", "secret", "token", "凭据", "credential", "验证码"}
 )
 
@@ -86,7 +86,7 @@ func redact(s string, secrets []string) string {
 	for _, v := range secrets {
 		s = strings.ReplaceAll(s, v, redacted)
 	}
-	s = secretPattern.ReplaceAllString(s, "$1=" + redacted)
+	s = secretPattern.ReplaceAllString(s, "$1="+redacted)
 	return s
 }
 
