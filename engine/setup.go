@@ -9,10 +9,6 @@ import (
 	"strings"
 )
 
-type mcpConfig struct {
-	MCPServers map[string]map[string]interface{} `json:"mcpServers"`
-}
-
 // cmdSetup 自动把 sight-browse 写入本机 MCP 客户端配置。
 func cmdSetup() {
 	exe, _ := os.Executable()
@@ -49,6 +45,9 @@ func detectMCPConfigs() []configTarget {
 	home, _ := os.UserHomeDir()
 	var out []configTarget
 
+	// WorkBuddy 的 MCP 配置跨平台都在 ~/.workbuddy/mcp.json
+	out = append(out, configTarget{"WorkBuddy", filepath.Join(home, ".workbuddy", "mcp.json")})
+
 	switch runtime.GOOS {
 	case "darwin":
 		out = append(out,
@@ -72,7 +71,14 @@ func detectMCPConfigs() []configTarget {
 			configTarget{"Cursor", filepath.Join(home, ".cursor", "mcp.json")},
 		)
 	}
-	return out
+	// 只为已存在配置或已安装客户端写入，避免凭空创建无关目录。
+	filtered := out[:0]
+	for _, t := range out {
+		if pathExists(t.path) || pathExists(filepath.Dir(t.path)) {
+			filtered = append(filtered, t)
+		}
+	}
+	return filtered
 }
 
 // installMCPConfig 合并写入，保留已有 server 配置。
@@ -82,18 +88,21 @@ func installMCPConfig(path, exeAbs string) error {
 		return err
 	}
 
-	cfg := mcpConfig{MCPServers: map[string]map[string]interface{}{}}
+	// 用通用 map 读写，保留配置文件中的其它顶层字段。
+	cfg := map[string]interface{}{}
 	if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
 		if err := json.Unmarshal(data, &cfg); err != nil {
 			// 配置损坏，备份后重建
 			_ = os.Rename(path, path+".bak")
-			cfg = mcpConfig{MCPServers: map[string]map[string]interface{}{}}
+			cfg = map[string]interface{}{}
 		}
 	}
-	if cfg.MCPServers == nil {
-		cfg.MCPServers = map[string]map[string]interface{}{}
+	servers, ok := cfg["mcpServers"].(map[string]interface{})
+	if !ok || servers == nil {
+		servers = map[string]interface{}{}
+		cfg["mcpServers"] = servers
 	}
-	cfg.MCPServers["sight-browse"] = map[string]interface{}{
+	servers["sight-browse"] = map[string]interface{}{
 		"command": exeAbs,
 		"args":    []string{"mcp"},
 	}

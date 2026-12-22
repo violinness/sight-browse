@@ -13,7 +13,26 @@
 
 ---
 
-## 一、快速开始（使用者）
+## 零、安装包 + 一份 Skill（推荐交付方式）
+
+面向最终用户只需交付两份文件：
+
+| 文件 | 说明 |
+|---|---|
+| `dist/sight-browse-1.1.0-mac.dmg` / `-mac.pkg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；Windows 原生向导） |
+| `dist/sight-browse-skill.zip` | 独立 Skill 包，解压后交给你的 Agent |
+
+1. **安装软件**：双击安装包。会自动把程序装到用户目录、加入 PATH、创建桌面快捷方式、注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），并在首次启动时下载 Chromium 运行时（约 300MB，需联网）。
+2. **把 Skill 给 Agent**：解压 `sight-browse-skill.zip` 导入 Agent。无需手工写 MCP JSON。
+3. **手动打开**：双击桌面「Sight Browse」，出现完整 Chromium 浏览器窗口——可像普通浏览器一样自己输入网址、开标签页、浏览网页；Agent 调用时在同一个可见窗口里操作，全程可见。
+4. **重启 Agent / MCP 客户端**，即可直接调用本机浏览器。
+
+从已安装的软件可随时导出同版本 Skill：`sight-browse skill [目标目录]`。
+重新打全部安装包：`bash packaging/build.sh`（需 macOS + Go；Windows 安装器为交叉编译）。
+
+---
+
+## 一、手动安装裸二进制（备选，适合 Linux / 自定义部署）
 
 ### 1. 下载对应平台的文件
 

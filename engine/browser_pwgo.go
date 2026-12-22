@@ -53,7 +53,18 @@ func (d *PwGoDriver) EnsureStarted() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.started && d.page != nil {
-		return nil
+		if !d.page.IsClosed() {
+			return nil
+		}
+		// 用户手动关闭浏览器窗口后，Agent 再次调用时重新打开窗口。
+		if d.context != nil {
+			_ = d.context.Close()
+		}
+		if d.pw != nil {
+			_ = d.pw.Stop()
+		}
+		d.started = false
+		d.page = nil
 	}
 	pw, err := playwright.Run()
 	if err != nil {

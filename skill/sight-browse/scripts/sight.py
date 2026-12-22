@@ -35,6 +35,7 @@ COMMON_PATHS = [
     os.path.expanduser("~/.local/bin/sight-browse"),
     "/usr/local/bin/sight-browse",
     os.path.expanduser("~/sight-browse/sight-browse"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "sight-browse", "sight-browse.exe"),
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "sight-browse", "sight-browse.exe"),
 ]
 

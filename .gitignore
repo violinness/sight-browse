@@ -13,6 +13,8 @@ dist/browseforge-*
 dist/sight-browse-*
 *.exe
 *.zip
+packaging/icon.iconset/
+packaging/windows/assets/
 
 # Python 缓存
 __pycache__/

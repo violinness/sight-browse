@@ -10,7 +10,7 @@ agent_created: true
 
 sight-browse 是一个本地浏览器执行引擎。AI 一次提交多步骤任务（JSON），引擎用真实 Chromium 批量执行，只回传精简结果。用于替代"AI 一步步点击浏览器 + 每步读完整 DOM"的低效方式。
 
-**前提**：本机已安装 sight-browse 软件并运行过 `sight-browse init`。若未安装，引导用户先安装（见 `references/setup.md`）。
+**前提**：本机已安装 sight-browse 软件（安装包会自动完成初始化并下载浏览器运行时）。若未安装，引导用户先安装（见 `references/setup.md`）。桌面双击「Sight Browse」即可像普通浏览器一样手动打开可见窗口；Agent 调用时会使用同一个窗口，用户全程可见。
 
 ## 何时使用
 

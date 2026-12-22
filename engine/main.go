@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 var engine *Engine
@@ -16,6 +17,9 @@ func usage() {
 	fmt.Println(`sight-browse - AI 浏览器执行引擎（单文件二进制，无需安装 Go/Node/Python）
 
 用法:
+  sight-browse install           安装配置：CLI + MCP + 浏览器运行时（安装器自动执行）
+  sight-browse desktop           手动打开浏览器窗口（与普通浏览器一样可自己浏览）
+  sight-browse skill [目录]      导出对应版本的 Skill，交给 Agent 使用
   sight-browse init [--force]    首次安装：下载浏览器与驱动到本机缓存
   sight-browse update [--force]  更新/修复浏览器运行时到当前版本
   sight-browse status            查看浏览器运行时状态与缓存占用
@@ -49,6 +53,12 @@ func main() {
 		return
 	}
 	switch os.Args[1] {
+	case "install":
+		cmdInstall()
+	case "desktop":
+		cmdDesktop()
+	case "skill":
+		cmdSkillExport()
 	case "init":
 		cmdInit()
 	case "update":
@@ -113,6 +123,15 @@ func newEngine() *Engine {
 }
 
 func cmdServe() {
+	startServe(false)
+}
+
+// cmdDesktop 供桌面应用双击启动：像普通浏览器一样打开可见窗口，同时常驻服务供 Agent 调用。
+func cmdDesktop() {
+	startServe(true)
+}
+
+func startServe(openDesktop bool) {
 	engine = newEngine()
 	port := envOr("BF_PORT", "8080")
 
@@ -128,6 +147,34 @@ func cmdServe() {
 	mux.HandleFunc("/", handleStatic)
 
 	printUsageNotice()
+	if openDesktop {
+		st := inspectRuntime()
+		if !st.DriverReady || !st.BrowserReady {
+			fmt.Println("首次启动：正在下载浏览器运行时（约 300MB，官方源失败自动切镜像）...")
+			if err := installRuntime(false, "install"); err != nil {
+				fmt.Fprintln(os.Stderr, "浏览器运行时安装失败，请运行 sight-browse init 重试:", err)
+			}
+		}
+		go func() {
+			url := fmt.Sprintf("http://127.0.0.1:%s/start.html", port)
+			for i := 0; i < 40; i++ {
+				if resp, err := http.Get(url); err == nil {
+					_ = resp.Body.Close()
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			res := engine.Execute(Task{
+				Name:      "open desktop",
+				SessionID: envOr("BF_SESSION", "default"),
+				Steps:     []Step{{Action: "navigate", URL: url}},
+				Options:   DefaultOptions(),
+			})
+			if !res.Success {
+				fmt.Fprintln(os.Stderr, "打开浏览器窗口失败:", res.Error)
+			}
+		}()
+	}
 	fmt.Printf("sight-browse 已启动  http://localhost:%s/  (浏览器模式: %s)\n", port, browserName())
 	if err := http.ListenAndServe(":"+port, withCORS(mux)); err != nil {
 		log.Fatal(err)
@@ -321,6 +368,7 @@ func handleStatic(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Dir(exeDir)
 	candidates := []string{
 		filepath.Join(dir, "web", clean),
+		filepath.Join(dir, "..", "Resources", "web", clean),
 		filepath.Join(dir, "..", "web", clean),
 		filepath.Join("web", clean),
 		filepath.Join("..", "web", clean),

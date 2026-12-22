@@ -16,30 +16,25 @@
 
 ---
 
-## 一、快速开始
+## 一、快速开始：一个安装包 + 一份 Skill
 
-1. 从 `dist/` 下载对应平台的单文件二进制：
+给用户的交付物只有两份，安装后即可无痛使用：
 
-   | 平台 | 文件 |
-   |---|---|
-   | macOS（Apple 芯片） | `dist/sight-browse-mac-arm64` |
-   | macOS（Intel） | `dist/sight-browse-mac-intel` |
-   | Windows | `dist/sight-browse-windows.exe` |
-   | Linux | `dist/sight-browse-linux` |
+| 交付物 | 文件 | 用途 |
+|---|---|---|
+| **安装包**（选一个） | `dist/sight-browse-1.1.0-mac.dmg`、`dist/sight-browse-1.1.0-mac.pkg`、`dist/sight-browse-1.1.0-setup.exe` | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
+| **一份 Skill** | `dist/sight-browse-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
-2. 首次安装浏览器运行时（约 300MB，只需一次；已就绪会自动跳过）：
+**使用流程：**
 
-   ```bash
-   ./sight-browse init
-   ```
+1. 双击安装包安装（macOS 拖 `.app` 到「应用程序」或运行 `.pkg`；Windows 运行 `.exe`）。首次启动自动下载 Chromium（约 300MB，官方源失败自动切镜像）。
+2. 把 `sight-browse-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
+3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整 Chromium 窗口：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
-3. 直接用一句话目标试一下：
+> 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。
+> 从已安装的软件也可随时导出同源 Skill：`sight-browse skill [目标目录]`。
 
-   ```bash
-   ./sight-browse goal "搜索 MacBook 并列出价格"
-   ```
-
-之后即可通过 MCP 接入 Agent，或 `./sight-browse serve` 启动面板与 REST API（http://localhost:8080/）。
+**裸二进制（Linux 或自定义部署）**：从 `dist/` 取 `sight-browse-{mac-arm64,mac-intel,windows.exe,linux}`，运行 `./sight-browse install`（等价于安装器初始化），再执行 `./sight-browse desktop` 打开浏览器窗口。
 
 ---
 
@@ -137,6 +132,9 @@ curl -X POST http://localhost:8080/api/goal \
 ## 五、命令一览
 
 ```
+sight-browse install           安装配置：CLI + MCP + 浏览器运行时
+sight-browse desktop           手动打开可见浏览器窗口（同普通浏览器）
+sight-browse skill [目录]      导出对应版本的 Skill，交给 Agent
 sight-browse init [--force]    首次下载浏览器与驱动
 sight-browse update [--force]  更新/修复运行时到当前绑定版本
 sight-browse status            查看版本、就绪状态与缓存占用
@@ -167,10 +165,12 @@ sight-browse/
 │   ├── executor.go             批量调度、语义定位、增量更新、失败恢复
 │   ├── browser_pwgo.go         Playwright Go 浏览器驱动
 │   ├── trust.go                逐站授权 / robots / 限速 / 风控即停
+│   ├── install.go              安装配置 + 内嵌 Skill 导出
 │   ├── mcp.go / main.go        MCP server / CLI / REST
 │   └── runtime.go              init / update / status 运行时管理
+├── packaging/                  三端原生安装包打包脚本与图标
 ├── skill/sight-browse/         通用 Agent Skill（SKILL.md + 桥接脚本）
-├── dist/                       四平台二进制 + 安装脚本
+├── dist/                       安装包 + 独立 Skill 包 + 四平台二进制
 ├── web/                        可视化面板（serve 模式）
 ├── testpages/                  本地演示站（供开箱试用）
 ├── LICENSE / CONTRIBUTING.md  许可与使用规则
