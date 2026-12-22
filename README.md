@@ -1,207 +1,228 @@
 <p align="center">
-  <a href="./logo.png"><img src="./logo.png" width="160" alt="Sight Browse" /></a>
+  <a href="./logo.png"><img src="./logo.png" width="140" alt="Sight Browse" /></a>
 </p>
 
-# sight-browse · 给 AI Agent 用的浏览器执行引擎
+<p align="center">
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-一个**单文件**浏览器执行引擎：AI 只需用一句话描述目标，引擎自动翻译成步骤、用真实 Chromium 批量执行，只回传精简结果。完全本地运行，**不依赖任何 API key 或外部服务**。
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Source--Available-orange.svg" alt="License" /></a>
+  <a href="https://github.com/violinness/sight-browse/actions/workflows/ci.yml"><img src="https://github.com/violinness/sight-browse/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/violinness/sight-browse/releases/latest"><img src="https://img.shields.io/github/v/release/violinness/sight-browse?label=release" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-blue.svg" alt="Platforms" />
+</p>
 
-> ## 使用前请阅读：[LICENSE](./LICENSE) · [CONTRIBUTING](./CONTRIBUTING.md)
+<p align="center">
+  <strong><a href="https://github.com/violinness/sight-browse/releases/latest">Download sight-browse</a></strong> &nbsp;·&nbsp; <a href="./DISTRIBUTION.md">Docs</a> &nbsp;·&nbsp; <a href="./CONTRIBUTING.md">License &amp; Rules</a> &nbsp;·&nbsp; <a href="./SUPPORT.md">Get help</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.1.0">★ Public Release v1.1.0 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+</p>
+
+# sight-browse · A local browser runtime for AI Agents
+
+A **single-binary** browser execution engine. An Agent states a goal in one sentence; the engine compiles it into steps, runs them in a real visible Chromium window, and returns only a compact result. Runs entirely on your machine — **no API keys, no external services, no cloud**.
+
+- **One installer + one Skill.** Install the desktop app, hand the Skill to any Agent, and it can drive the same visible window you use manually.
+- **Works with every Agent.** MCP, Skill script, CLI and REST all talk to the same engine — not locked to one vendor's browser extension.
+- **Token-efficient by design.** Goal-level compilation, compact DOM, incremental updates, playbook memory and cross-tab aggregation cut round trips from N to 1.
+- **Trust-first.** Honest UA, per-site consent, `robots.txt` pre-check, pacing, challenge stop and human approval for sensitive actions.
+
+> ## Before you use: [LICENSE](./LICENSE) · [CONTRIBUTING](./CONTRIBUTING.md)
 >
-> 本项目为 **公开源码（Source-Available）**，**非开源**，仓库**只读、不接受 PR 或代码提交**。
+> This project is **Source-Available**, **not open source**, and the repository is **read-only (no PRs or code contributions)**.
 >
-> | 允许 | 禁止（未经书面许可） |
+> | Permitted | Prohibited without written permission |
 > |---|---|
-> | 阅读、下载、学习与研究 | 对未授权第三方站点规模化采集 |
-> | 自有系统、内部后台自动化 | 绕过验证码 / 风控 / 反爬 / 访问控制，或改造本软件添加此类能力 |
-> | 已获授权站点的测试与自动化 | 商用、转售、SaaS 化、去除署名再分发 |
+> | Read, download, study and research | Large-scale scraping of unauthorized third-party sites |
+> | Automation of your own systems and internal consoles | Bypassing CAPTCHAs / anti-bot / access controls, or modifying this software to do so |
+> | Testing and automation on sites you are authorized to use | Commercial use, resale, SaaS redistribution, or removing attribution |
 >
-> 本软件**不提供任何反检测或绕过风控能力**，按「现状」提供，使用者自行承担合规责任。
+> This software provides **no anti-detection or anti-bot evasion capability** and is supplied "as is"; you are responsible for compliant use.
 
 ---
 
-## 一、快速开始：一个安装包 + 一份 Skill
+## 1. Quick start: one installer + one Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.1.0
-> 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
+> **Direct download (public, no login)**: https://github.com/violinness/sight-browse/releases/latest
+> All installers, the Skill bundle and bare binaries are published as GitHub Release assets with `SHA256SUMS.txt`.
 
-给用户的交付物只有两份，安装后即可无痛使用：
-
-| 交付物 | 文件 | 用途 |
+| Deliverable | Files | Purpose |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.1.0-mac.dmg`、`dist/sight-browse-1.1.0-mac.pkg`、`dist/sight-browse-1.1.0-setup.exe` | 双击安装软件本体，自动完成 CLI、MCP 注册与首次浏览器运行时下载 |
-| **一份 Skill** | `dist/sight-browse-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
+| **Installer** (pick one) | `sight-browse-1.1.0-mac.dmg`, `-mac.pkg`, `-setup.exe` | Installs the app, CLI, MCP registration and downloads the Chromium runtime on first launch |
+| **One Skill** | `sight-browse-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
-**使用流程：**
+1. Install the package (macOS: drag `.app` to Applications or run `.pkg`; Windows: run `.exe`). First launch downloads Chromium (~300 MB, with automatic mirror fallback).
+2. Give `sight-browse-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
+3. Double-click **Sight Browse** to open a normal Chromium window with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 
-1. 双击安装包安装（macOS 拖 `.app` 到「应用程序」或运行 `.pkg`；Windows 运行 `.exe`）。首次启动自动下载 Chromium（约 300MB，官方源失败自动切镜像）。
-2. 把 `sight-browse-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
-3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整 Chromium 窗口：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
+> macOS ad-hoc builds are not notarized: if prompted "developer cannot be verified", right-click → **Open**.
+> You can also export the exact bundled Skill anytime with `sight-browse skill [directory]`.
 
-> 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。
-> 从已安装的软件也可随时导出同源 Skill：`sight-browse skill [目标目录]`。
-
-**裸二进制（Linux 或自定义部署）**：从 `dist/` 取 `sight-browse-{mac-arm64,mac-intel,windows.exe,linux}`，运行 `./sight-browse install`（等价于安装器初始化），再执行 `./sight-browse desktop` 打开浏览器窗口。
+**Bare binaries (Linux / custom deployment):** grab `sight-browse-{mac-arm64,mac-intel,windows.exe,linux}`, run `./sight-browse install`, then `./sight-browse desktop`.
 
 ---
 
-## 二、给 Agent 调用（推荐）
+## 2. Calling from an Agent
 
-### 方式 A：Skill（最省事）
+### A. Skill (simplest)
 
-把 `skill/dist/sight-browse.zip` 装到 Agent 的 skills 目录。Agent 加载后只需：
+Install `sight-browse-skill.zip` into the Agent's skills directory, then:
 
 ```bash
-python3 scripts/sight.py goal "搜索 MacBook 并列出价格"
+python3 scripts/sight.py goal "Search for MacBook and list prices"
 ```
 
-脚本自动探测本机二进制，无需配置 MCP。支持 `goal` / `run` / `navigate` / `snapshot` / `click` / `input` / `login-status` / `trust-status`。
+The script auto-detects the local binary; no MCP configuration needed. Supports `goal` / `run` / `navigate` / `snapshot` / `click` / `input` / `login-status` / `trust-status` / tab and file commands.
 
-### 方式 B：MCP（工具发现最原生）
+### B. MCP (native tool discovery)
 
-`./sight-browse setup` 一条命令把自身注册到 Claude Desktop / Cursor / Windsurf；或手动配置：
+`./sight-browse setup` registers itself with Claude Desktop / Cursor / Windsurf, or configure manually:
 
 ```json
 {
   "mcpServers": {
     "sight-browse": {
-      "command": "/绝对路径/sight-browse",
+      "command": "/absolute/path/to/sight-browse",
       "args": ["mcp"]
     }
   }
 }
 ```
 
-Agent 会看到 11 个工具：
-
-| 工具 | 用途 |
+| Tool | Purpose |
 |---|---|
-| **`browse_goal`** | **首选**：一句自然语言目标，引擎自动翻译并执行 |
-| `browse_run_task` | 手写多步骤任务（goal 不适用时） |
-| `browse_navigate` / `browse_snapshot` / `browse_click` / `browse_input` | 单步交互，配合 `session_id` 保持页面状态 |
-| `browse_login_status` | 查询当前登录态 profile |
-| `browse_trust_status` | 只读查询逐站授权与合规策略 |
-| `browse_tabs` / `browse_tabs_read` | 标签页管理与一次跨页读取汇总（对标 `@chrome`） |
-| `browse_file` | 文件下载 / 上传 |
+| **`browse_goal`** | **Preferred**: one natural-language goal, compiled and executed by the engine |
+| `browse_run_task` | Explicit multi-step task when `goal` is not suitable |
+| `browse_navigate` / `browse_snapshot` / `browse_click` / `browse_input` | Single-step interaction with `session_id` state |
+| `browse_login_status` | Inspect the current login profile |
+| `browse_trust_status` | Read-only view of consent and compliance policy |
+| `browse_tabs` / `browse_tabs_read` | Tab management and one-call cross-tab aggregation (like `@chrome`) |
+| `browse_file` | File download / upload |
 
-### 方式 C：REST API
+### C. REST API
 
 ```bash
 curl -X POST http://localhost:8080/api/goal \
   -H 'Content-Type: application/json' \
-  -d '{"goal":"搜索 MacBook 并列出价格"}'
+  -d '{"goal":"Search for MacBook and list prices"}'
 ```
 
 ---
 
-## 三、任务怎么描述
+## 3. Task format
 
-**首选 `goal`——一句话，引擎自动拆解：**
+**Preferred — `goal`, one sentence, compiled automatically:**
 
 ```json
-{"goal": "搜索 MacBook 并列出价格", "session_id": "可选"}
+{"goal": "Search for MacBook and list prices", "session_id": "optional"}
 ```
 
-支持意图：搜索 / 搜索并提取价格 / 搜索并打开详情 / 登录（"登录，用户名 X 密码 Y"）/ 提取信息 / 打开 URL。相同目标第二次命中操作记忆，编译 token 为 0。
+Supported intents: search, search + extract prices, search + open detail, login, extract, open URL. Repeated goals hit playbook memory with zero compile tokens.
 
-**需要精确控制时用 `run` 手写 steps：**
+**Explicit — `run` with steps:**
 
 ```json
 {
-  "task": "搜索商品",
-  "session_id": "可选，跨调用保持页面与登录态",
+  "task": "Search products",
+  "session_id": "optional, keeps page and login state across calls",
   "steps": [
     { "action": "navigate", "url": "https://example.com" },
-    { "action": "input",   "target": "搜索框",   "value": "MacBook" },
-    { "action": "click",   "target": "搜索按钮" },
-    { "action": "wait",    "target": "搜索结果" }
+    { "action": "input",    "target": "search box", "value": "MacBook" },
+    { "action": "click",    "target": "search button" },
+    { "action": "wait",     "target": "search results" }
   ]
 }
 ```
 
-`target` 用**语义名称**（元素文字、placeholder、aria-label），不用 CSS 选择器。`action` 支持 `navigate` / `input` / `click` / `wait` / `scroll` / `extract`。
+`target` uses **semantic names** (element text, placeholder, aria-label), not CSS selectors. `action` supports `navigate` / `input` / `click` / `wait` / `scroll` / `extract` / `tabs` / `tab_open` / `tab_select` / `tab_close` / `tabs_read` / `tab_group` / `download` / `upload`.
 
 ---
 
-## 四、核心能力
+## 4. At a glance
 
-| 能力 | 说明 |
+| Capability | What it does |
 |---|---|
-| 目标级接口 | AI 只说目标，引擎翻译成步骤；操作记忆让重复目标零编译成本 |
-| 批量执行 | 一次提交 N 步，引擎跑完，交互轮次 N→1 |
-| DOM 精简 | 只回交互元素，过滤噪音节点，短字段序列化 |
-| 语义定位 | placeholder → 精确名称 → 文本 → 模糊，多策略回退 |
-| 增量更新 | 页面结构无变化时不重复返回整棵树 |
-| 失败恢复 | 自动重试 + 换定位策略 + 断点式返回错误 |
-| 登录态复用 | `sight-browse login <url> <profile>` 手动登录一次，之后 `BF_PROFILE=<profile>` 自动带登录态 |
-| 信任与合规 | 诚实 UA、逐站授权、robots.txt 预检、动作限速、风控挑战即停、敏感操作人工审批 |
-| 多标签页 | 列表/新建/切换/关闭/逻辑分组，一次跨页读取汇总（对标 `@chrome`） |
-| 文件传输 | 点击触发下载到本地，或把本地文件上传到页面输入框 |
+| Goal-level interface | Natural-language goal compiled into steps; playbook memory makes repeat goals free |
+| Batch execution | Submit N steps once; Agent round trips drop from N to 1 |
+| Compact DOM | Returns interactive elements only, strips noise, short-key serialization |
+| Semantic locator | Multi-strategy fallback with uniqueness validation (no blind `.First()`) |
+| Incremental updates | Suppresses full DOM re-send when page structure is unchanged |
+| Failure recovery | Retry, locator fallback, checkpoint-style error return |
+| Login reuse | `sight-browse login <url> <profile>`, then `BF_PROFILE=<profile>` |
+| Trust & compliance | Honest UA, per-site consent, `robots.txt` pre-check, pacing, challenge stop, human approval for sensitive actions |
+| Multi-tab | List/open/select/close/group tabs and aggregate all tabs in one low-token call |
+| File transfer | Click-triggered downloads and local file uploads |
+| Credential safety | Passwords never persisted to playbooks; redacted from traces and results |
 
 ---
 
-## 五、命令一览
+## 5. CLI reference
 
 ```
-sight-browse install           安装配置：CLI + MCP + 浏览器运行时
-sight-browse desktop           手动打开可见浏览器窗口（同普通浏览器）
-sight-browse skill [目录]      导出对应版本的 Skill，交给 Agent
-sight-browse init [--force]    首次下载浏览器与驱动
-sight-browse update [--force]  更新/修复运行时到当前绑定版本
-sight-browse status            查看版本、就绪状态与缓存占用
-sight-browse setup             自动配置 MCP 客户端
-sight-browse login <url> [p]   有头登录并保存登录态
-sight-browse allow <域名>...    逐站授权（未授权域名默认拒绝）
-sight-browse deny <域名>...     明确拒绝某域名
-sight-browse unallow <域名>...  撤销授权/拒绝
-sight-browse approve [once|always]  批准待确认的敏感操作
-sight-browse reject            拒绝待确认的敏感操作
-sight-browse trust             查看信任与合规策略
-sight-browse goal "<目标>"      一句话目标，自动翻译执行
-sight-browse serve             面板 + REST API（默认 8080）
-sight-browse mcp               MCP server（stdio）
-sight-browse version           显示版本
+sight-browse install            Configure CLI + MCP + browser runtime
+sight-browse desktop            Open the visible browser window manually
+sight-browse skill [dir]        Export the bundled Skill for an Agent
+sight-browse init [--force]     Download browser and driver
+sight-browse update [--force]   Update / repair runtime to the pinned version
+sight-browse status             Show version, readiness and cache size
+sight-browse setup              Register MCP clients automatically
+sight-browse login <url> [p]    Headed login and save profile
+sight-browse allow <domain>...  Grant per-site consent
+sight-browse deny <domain>...   Explicitly deny a domain
+sight-browse unallow <domain>... Revoke a grant / denial
+sight-browse approve [once|always] Approve a pending sensitive action
+sight-browse reject             Reject a pending sensitive action
+sight-browse trust              Show trust and compliance policy
+sight-browse goal "<goal>"      Compile and run a one-sentence goal
+sight-browse serve              Dashboard + REST API (default 8080)
+sight-browse mcp                MCP server (stdio)
+sight-browse version            Print version
 ```
 
-**浏览器始终以有头模式运行** —— 你会看到真实窗口打开页面、点击、输入，任务完成后窗口保持打开，不会自动关闭。不提供无头模式。
-
-常用环境变量：`BF_PORT`、`BF_PROFILE`、`BF_BROWSER`。
+**The browser is always headed** — you see the real window open, click and type, and it stays open after a task finishes. No headless mode. Common env vars: `BF_PORT`, `BF_PROFILE`, `BF_BROWSER`.
 
 ---
 
-## 六、项目结构
+## 6. Project layout
 
 ```
 sight-browse/
-├── engine/                     Go 引擎（单文件二进制源码）
-│   ├── compiler.go             目标→步骤编译器 + playbook 操作记忆
-│   ├── executor.go             批量调度、语义定位、增量更新、失败恢复
-│   ├── browser_pwgo.go         Playwright Go 浏览器驱动
-│   ├── trust.go                逐站授权 / robots / 限速 / 风控即停
-│   ├── install.go              安装配置 + 内嵌 Skill 导出
+├── engine/                     Go engine (single-binary source)
+│   ├── compiler.go             Goal → steps compiler + playbook memory
+│   ├── executor.go             Batch scheduling, locator, incremental DOM, recovery
+│   ├── browser_pwgo.go         Playwright Go Chromium driver
+│   ├── trust.go / approval.go  Per-site consent, robots, pacing, human approval
+│   ├── secrets.go              Credential collection and redaction
+│   ├── install.go              Installer bootstrap + bundled Skill export
 │   ├── mcp.go / main.go        MCP server / CLI / REST
-│   └── runtime.go              init / update / status 运行时管理
-├── packaging/                  三端原生安装包打包脚本与图标
-├── skill/sight-browse/         通用 Agent Skill（SKILL.md + 桥接脚本）
-├── dist/                       安装包 + 独立 Skill 包 + 四平台二进制
-├── web/                        可视化面板（serve 模式）
-├── testpages/                  本地演示站（供开箱试用）
-├── LICENSE / CONTRIBUTING.md  许可与使用规则
-└── DISTRIBUTION.md             面向使用者的完整文档
+│   └── runtime.go              init / update / status
+├── packaging/                  Native installers, icons and CI resources
+├── skill/sight-browse/         Universal Agent Skill (SKILL.md + bridge script)
+├── dist/                       Installers, Skill bundle, four-platform binaries
+├── web/                        Dashboard and start page (serve mode)
+├── testpages/                  Local demo site
+├── LICENSE / CONTRIBUTING.md   License and rules
+├── SUPPORT.md / SUPPORT.zh-CN.md  Help and FAQ
+└── DISTRIBUTION.md             Full user guide (中文)
 ```
 
-## 七、信任与合规（与 GPT 浏览器 Agent 对齐）
+---
 
-GPT 的浏览器 Agent 并不是「让反爬检测不到」，而是**身份可识别 + 用户逐站授权 + 守规矩**，让站点愿意放行授权 Agent。sight-browse 采用同一条合规路径：
+## 7. Trust & compliance (aligned with GPT browser Agents)
 
-| GPT 的做法 | sight-browse 对应实现 |
+GPT's browser Agent does not make bot detection disappear. It makes its identity **verifiable**, asks for **per-site user consent**, and **plays by the rules** so sites choose to allow it. sight-browse follows the same path:
+
+| GPT's approach | sight-browse equivalent |
 |---|---|
-| `ChatGPT-User` / 逐站授权弹窗 | 真实 Chromium UA + `SightBrowse/1.1 (+authorized-agent)` 标识；`sight-browse allow <域名>` 由用户本人逐站授权 |
-| 遵守 `robots.txt`、限速 | 访问前预检 `robots.txt`（专属组优先于 `*`），默认动作最小间隔 600ms、单任务步数上限、单站串行 |
-| 人在环路、不硬闯 | 命中验证码 / 403 / 429 / 挑战页立即暂停，保持可见窗口交还用户人工处理 |
+| `ChatGPT-User` UA / per-site consent | Real Chromium UA + `SightBrowse/1.1 (+authorized-agent)`; `sight-browse allow <domain>` run by the user |
+| Respect `robots.txt`, rate limits | Pre-check `robots.txt` (product-specific group before `*`), 600 ms minimum step interval, step cap, one site at a time |
+| Human in the loop, never force through | Pause on CAPTCHA / 403 / 429 / challenge pages and hand the visible window back to you |
 
-**默认拒绝未授权第三方域名**，授权记录保存在 `~/.sight-browse/trust.json`（权限 0600）。`localhost` / `127.0.0.1` 与本地演示域名默认允许，自有系统可直接用；对公开站点需你确认有权操作后执行 `sight-browse allow <域名>`。Agent 侧只提供只读的 `browse_trust_status`，不能自行授权。
+**Third-party domains are denied by default**; grants live in `~/.sight-browse/trust.json` (0600). `localhost` / `127.0.0.1` and the local demo domain are allowed by default. Agents only get read-only `browse_trust_status` and cannot grant access themselves.
 
-边界说明：Web Bot Auth 的加密验签依赖 OpenAI 与 CDN 的合作与公钥体系，个人开源项目不具备该条件；因此部分严格封禁第三方 Agent 的站点仍会拦截，这与 GPT 遇到的是同一类限制。项目**不提供反检测、指纹伪造、代理轮换或验证码绕过**，详见 [LICENSE](./LICENSE)。
+Web Bot Auth's cryptographic verification depends on OpenAI's CDN partnerships and cannot be replicated by an independent project; sites that categorically block third-party Agents will still block both GPT and sight-browse. **No anti-detection, fingerprint spoofing, proxy rotation or CAPTCHA solving** is included — see [LICENSE](./LICENSE).
 
-完整使用说明见 [DISTRIBUTION.md](./DISTRIBUTION.md)。
+Full user guide: [DISTRIBUTION.md](./DISTRIBUTION.md) · Help: [SUPPORT.md](./SUPPORT.md)
