@@ -105,11 +105,17 @@ Agent 会看到 11 个工具：
 
 ### 方式 C：REST API
 
+只监听回环地址，每次安装生成随机本地令牌（`~/.sight-browse/token`，权限 0600）。所有 `/api` 请求都需带令牌；已禁用跨源通配符 CORS。
+
 ```bash
-curl -X POST http://localhost:18764/api/goal \
+TOKEN=$(cat ~/.sight-browse/token)
+curl -X POST http://127.0.0.1:18764/api/goal \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"goal":"搜索 MacBook 并列出价格"}'
 ```
+
+`/api/evaluate`（执行任意 JavaScript）默认关闭；仅在调试时显式设置 `BF_ALLOW_EVALUATE=1` 开启，且仍需令牌。
 
 ---
 
@@ -179,12 +185,15 @@ sight-browse trust             查看信任与合规策略
 sight-browse goal "<目标>"      一句话目标，自动翻译执行
 sight-browse serve             REST API（默认 18764）
 sight-browse port [端口]        查看/设置常驻端口（默认 18764）
+sight-browse token             打印本地 REST 令牌
 sight-browse instance          查看当前唯一实例与控制地址
 sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
 
 **不内置自定义起始页、面板与演示站** —— 浏览器打开就是内核自己的空白页，仅保留敏感操作所需的审批页。
+
+**默认安全**。REST 只监听 `127.0.0.1`，每个 `/api` 请求都需随机本地令牌，禁用跨源通配符 CORS；任意 JS 执行默认关闭，需显式开启。导航在请求层前置校验（覆盖重定向、链接点击、新标签），而非只查起始 URL。所有响应都会脱敏凭据且绝不落盘。
 
 **浏览器始终以有头模式运行** —— 你会看到真实窗口打开页面、点击、输入，任务完成后窗口保持打开，不会自动关闭。不提供无头模式。
 

@@ -61,6 +61,21 @@ def serve_url():
 
 SERVE_URL = serve_url()
 
+TOKEN_PATH = os.path.expanduser("~/.sight-browse/token")
+
+
+def auth_headers():
+    """本地 REST 令牌：从软件自动生成的 token 文件读取，随请求发送。"""
+    tok = os.environ.get("BF_TOKEN", "")
+    if not tok:
+        try:
+            with open(TOKEN_PATH, encoding="utf-8") as f:
+                tok = f.read().strip()
+        except Exception:
+            pass
+    return {"Authorization": "Bearer " + tok} if tok else {}
+
+
 # 二进制查找顺序：环境变量 → PATH → 常见安装位置
 COMMON_PATHS = [
     os.path.expanduser("~/.local/bin/sight-browse"),
@@ -140,7 +155,8 @@ class MCPClient:
 def serve_alive():
     """检测常驻 serve 是否在运行。"""
     try:
-        with urllib.request.urlopen(SERVE_URL + "/api/health", timeout=2) as r:
+        req = urllib.request.Request(SERVE_URL + "/api/health", headers=auth_headers())
+        with urllib.request.urlopen(req, timeout=2) as r:
             return r.status == 200
     except Exception:
         return False
@@ -151,14 +167,15 @@ def rest_task(task):
     req = urllib.request.Request(
         SERVE_URL + "/api/task",
         data=json.dumps(task, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
+        headers=dict({"Content-Type": "application/json"}, **auth_headers()), method="POST")
     with urllib.request.urlopen(req, timeout=120) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
 def rest_snapshot(session):
     qs = urllib.parse.urlencode({"session_id": session})
-    with urllib.request.urlopen(SERVE_URL + "/api/snapshot?" + qs, timeout=30) as r:
+    req = urllib.request.Request(SERVE_URL + "/api/snapshot?" + qs, headers=auth_headers())
+    with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read().decode("utf-8"))
 
 

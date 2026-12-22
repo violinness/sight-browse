@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // 默认端口刻意避开 8080 / 3000 / 5000 等常用端口，减少与本机其他服务冲突。
@@ -23,6 +24,9 @@ var configDirOverride = ""
 func configDir() string {
 	if configDirOverride != "" {
 		return configDirOverride
+	}
+	if v := strings.TrimSpace(os.Getenv("BF_CONFIG_DIR")); v != "" {
+		return v
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

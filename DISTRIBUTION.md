@@ -112,6 +112,9 @@ sight-browse version           显示程序版本与驱动版本
 
 环境变量：
 - `BF_PORT`：常驻服务端口，默认 18764（避开 8080）
+- `BF_TOKEN`：临时覆盖本地 REST 令牌（默认从 `~/.sight-browse/token` 读取）
+- `BF_CONFIG_DIR`：隔离的配置目录（含令牌、实例锁、端口设置；多环境部署用）
+- `BF_ALLOW_EVALUATE=1`：显式开启 `/api/evaluate`（默认关闭，调试用）
 - `BF_PROFILE`：使用哪个登录态 profile（与 login 时的名字一致，agent 自动带登录态）
 - `BF_MODE=model`：用内置模拟页面（不启动真浏览器，仅供引擎自测）
 - `BF_BROWSER`：chromium/firefox/webkit
@@ -212,23 +215,24 @@ Agent 只需传一句自然语言，不用写步骤：
 
 ## 五、REST API（给开发者/其他语言）
 
+REST 只监听 `127.0.0.1`，每个 `/api` 请求都必须携带本地令牌（安装后自动生成于 `~/.sight-browse/token`，权限 0600）；跨源通配符 CORS 已禁用。`/api/evaluate` 默认关闭，仅调试时显式设置 `BF_ALLOW_EVALUATE=1` 才可用（仍需令牌）。
+
 ```bash
+TOKEN=$(cat ~/.sight-browse/token)
+AUTH="Authorization: Bearer $TOKEN"
+
 # 一句话目标（推荐，引擎自动翻译）
-curl -X POST http://localhost:18764/api/goal \
-  -H 'Content-Type: application/json' \
+curl -X POST http://127.0.0.1:18764/api/goal \
+  -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"goal":"搜索 MacBook 并列出价格"}'
 
 # 手写 steps 执行任务
-curl -X POST http://localhost:18764/api/task \
-  -H 'Content-Type: application/json' \
+curl -X POST http://127.0.0.1:18764/api/task \
+  -H "$AUTH" -H 'Content-Type: application/json' \
   -d '{"task":"搜索","steps":[{"action":"navigate","url":"https://example.com"}]}'
 
 # 当前会话页面快照
-curl 'http://localhost:18764/api/snapshot?session_id=xxx'
-
-# 效果对比数据
-
-# 预设任务列表
+curl -H "$AUTH" 'http://127.0.0.1:18764/api/snapshot?session_id=xxx'
 ```
 
 ---

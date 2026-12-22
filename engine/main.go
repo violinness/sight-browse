@@ -36,6 +36,7 @@ func usage() {
   sight-browse trust             查看信任与合规策略、已授权域名
   sight-browse port [端口]        查看/设置常驻服务端口（默认 18764，避开 8080）
   sight-browse instance          查看当前唯一的常驻实例与其控制地址
+  sight-browse token             打印本地 REST 令牌（给受信任的本地脚本使用）
   sight-browse goal "<目标>"      一句话目标，引擎自动翻译成步骤并执行（最省 token）
   sight-browse serve             启动可视化面板 + REST API
   sight-browse mcp               启动 MCP server（给 Claude/Cursor 等 Agent 调用）
@@ -92,6 +93,8 @@ func main() {
 		cmdPort()
 	case "instance":
 		cmdInstance()
+	case "token":
+		cmdToken()
 	case "goal":
 		cmdGoal()
 	case "serve":
@@ -168,6 +171,8 @@ func startServe(openDesktop bool) {
 	engine = newEngine()
 	port := strconv.Itoa(portNum)
 	_ = portSource
+	// 安全加固：生成本地令牌；REST 只监听回环地址，且所有 /api 请求必须带令牌。
+	token := localToken()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", handleHealth)
@@ -180,7 +185,7 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
 	mux.HandleFunc("/", handleStatic)
 
-	setupApprovalHooks(port)
+	setupApprovalHooks(port, token)
 
 	printUsageNotice()
 	if openDesktop {
@@ -203,8 +208,11 @@ func startServe(openDesktop bool) {
 			}
 		}()
 	}
-	fmt.Printf("sight-browse 已启动  http://localhost:%s/  (浏览器模式: %s)\n", port, browserName())
-	if err := http.ListenAndServe(":"+port, withCORS(mux)); err != nil {
+	fmt.Printf("sight-browse 已启动  http://127.0.0.1:%s/  (浏览器模式: %s)\n", port, browserName())
+	fmt.Println("本地令牌已就绪: ~/.sight-browse/token（REST /api 调用需带 Authorization: Bearer <token>）")
+	// 安全加固：只绑定回环地址，且所有 /api 请求强制校验令牌。
+	// 不再使用 withCORS 的 Access-Control-Allow-Origin: *（同源本地调用无需 CORS）。
+	if err := http.ListenAndServe("127.0.0.1:"+port, withAuth(mux, token)); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -232,19 +240,6 @@ func envOr(k, def string) string {
 	return def
 }
 
-func withCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func writeJSON(w http.ResponseWriter, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(v)
@@ -252,10 +247,6 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, runtimeHealth())
-}
-
-func handlePresets(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, Presets())
 }
 
 func handleTask(w http.ResponseWriter, r *http.Request) {
@@ -286,13 +277,17 @@ func handleGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cg := globalCompiler.Compile(req)
+	// 安全加固：compiled 里 Task.Steps 可能含明文用户名/密码，返回前必须脱敏。
+	secrets := append(collectSecrets(req), collectTaskSecrets(cg.Task)...)
+	safeCompiled := sanitizeCompiled(cg, secrets)
 	if cg.Intent == "unknown" {
-		writeJSON(w, map[string]interface{}{"ok": false, "error": cg.Explanation, "compiled": cg})
+		writeJSON(w, map[string]interface{}{"ok": false,
+			"error": redact(cg.Explanation, secrets), "compiled": safeCompiled})
 		return
 	}
 	res := engine.Execute(cg.Task)
 	writeJSON(w, map[string]interface{}{
-		"ok": res.Success, "compiled": cg, "result": res,
+		"ok": res.Success, "compiled": safeCompiled, "result": res,
 	})
 }
 
@@ -323,19 +318,6 @@ func cmdGoal() {
 	}
 }
 
-func handleCompare(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
-		return
-	}
-	var task Task
-	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, engine.Compare(task))
-}
-
 // handleSnapshot 返回当前会话的精简页面（agent 观察用）。
 func handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	sid := r.URL.Query().Get("session_id")
@@ -363,6 +345,12 @@ func handleTrust(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleEvaluate(w http.ResponseWriter, r *http.Request) {
+	// 安全加固：任意 JS 执行是高危能力，默认关闭。仅当有头登录态调试需要时，
+	// 由用户显式设置 BF_ALLOW_EVALUATE=1 才启用（仍受本地令牌保护）。
+	if os.Getenv("BF_ALLOW_EVALUATE") != "1" {
+		http.Error(w, "evaluate 已禁用；如需调试请设置 BF_ALLOW_EVALUATE=1", http.StatusForbidden)
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
@@ -415,7 +403,7 @@ func handleApproval(w http.ResponseWriter, r *http.Request) {
 }
 
 // setupApprovalHooks 在可见窗口中弹出审批页，用户决策后自动收起并回到原标签。
-func setupApprovalHooks(port string) {
+func setupApprovalHooks(port, token string) {
 	var mu sync.Mutex
 	approvalTab := -1
 	prevTab := -1
@@ -437,7 +425,8 @@ func setupApprovalHooks(port string) {
 				}
 			}
 		}
-		target := fmt.Sprintf("http://127.0.0.1:%s/approval.html", port)
+		// token 作为 URL 片段（#）传入：不会发到服务端日志，仅本页 JS 可读。
+		target := fmt.Sprintf("http://127.0.0.1:%s/approval.html#token=%s", port, token)
 		if _, err := td.NewTab(target); err == nil {
 			if tabs, err := td.Tabs(); err == nil {
 				for _, t := range tabs {

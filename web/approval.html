@@ -41,10 +41,13 @@
 </div>
 <script>
 let done = false;
+// 本地令牌从 URL 片段读取（# 部分不会发送到服务器，也不会进入访问日志）。
+const SB_TOKEN = (location.hash.match(/token=([0-9a-f]+)/) || [])[1] || '';
+const AUTH_HEADERS = SB_TOKEN ? {'Authorization': 'Bearer ' + SB_TOKEN} : {};
 async function poll(){
   if(done) return;
   try{
-    const r = await fetch('/api/approval');
+    const r = await fetch('/api/approval', {headers: AUTH_HEADERS});
     const d = await r.json();
     if(!d.pending || !d.request){
       document.getElementById('info').textContent = '当前无待审批操作，本窗口将自动关闭。';
@@ -64,7 +67,7 @@ async function poll(){
 }
 async function decide(decision){
   const r = await fetch('/api/approval', {
-    method:'POST', headers:{'Content-Type':'application/json'},
+    method:'POST', headers:Object.assign({'Content-Type':'application/json'}, AUTH_HEADERS),
     body: JSON.stringify({decision})
   });
   const d = await r.json();

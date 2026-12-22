@@ -110,6 +110,8 @@ func (d *PwGoDriver) EnsureStarted() error {
 		pw.Stop()
 		return err
 	}
+	// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
+	installNavigationGuard(ctx)
 	page, err := ctx.NewPage()
 	if err != nil {
 		ctx.Close()

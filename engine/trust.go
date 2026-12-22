@@ -222,6 +222,45 @@ type AccessDecision struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// QuickCheck 只做「协议 + 逐站授权」的纯内存检查，不发任何网络请求。
+// 供 Playwright 导航请求层前置拦截使用（回调里不能做阻塞 IO）。robots.txt 仍由 CheckAccess 在 Navigate 前置处理。
+func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		// 无 host 的内部导航（about:blank / data: / chrome-extension 等）放通给浏览器自身。
+		if strings.HasPrefix(rawURL, "about:") || strings.HasPrefix(rawURL, "data:") || strings.HasPrefix(rawURL, "chrome") {
+			return AccessDecision{Allowed: true, Via: "internal"}
+		}
+		return AccessDecision{Allowed: false, Reason: "无效的导航地址: " + rawURL}
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return AccessDecision{Allowed: true, Via: "non-http"}
+	}
+	domain := normalizeDomain(u.Host)
+	if isLocalDomain(domain) {
+		return AccessDecision{Allowed: true, Domain: domain, Via: "local"}
+	}
+	t.mu.Lock()
+	denied := false
+	for _, d := range t.config.Deny {
+		if normalizeDomain(d) == domain {
+			denied = true
+			break
+		}
+	}
+	_, granted := t.config.Allow[domain]
+	t.mu.Unlock()
+	if denied {
+		return AccessDecision{Allowed: false, Domain: domain,
+			Reason: fmt.Sprintf("域名 %s 已被拒绝，导航已拦截", domain)}
+	}
+	if !granted {
+		return AccessDecision{Allowed: false, Domain: domain,
+			Reason: fmt.Sprintf("未授权访问 %s（逐站授权）。确认有权操作后运行: sight-browse allow %s", domain, domain)}
+	}
+	return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow"}
+}
+
 // CheckAccess 按「逐站授权 → robots.txt」顺序决策是否允许访问该 URL。
 func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 	u, err := url.Parse(rawURL)

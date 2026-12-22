@@ -167,13 +167,13 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 		params["url"] = m
 	}
 
-	// 登录
+	// 登录：触发词用小写判断，但凭据必须从原始 goal 提取，否则会把大小写改写导致登录失败。
 	if _, ok := containsAny(lower, loginTriggers); ok {
 		intent = "login"
-		if m := regexp.MustCompile(`(?:用户名|账号|user|username)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(lower); len(m) > 1 {
+		if m := regexp.MustCompile(`(?i)(?:用户名|账号|user|username)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(goal); len(m) > 1 {
 			params["user"] = m[1]
 		}
-		if m := regexp.MustCompile(`(?:密码|password|pwd)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(lower); len(m) > 1 {
+		if m := regexp.MustCompile(`(?i)(?:密码|password|pwd)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(goal); len(m) > 1 {
 			params["pass"] = m[1]
 		}
 		return
@@ -332,27 +332,31 @@ func (c *Compiler) compileByRule(req GoalRequest, intent string, params map[stri
 	case "login":
 		user := params["user"]
 		pass := params["pass"]
-		if user == "" {
-			user = "demo"
-		}
-		if pass == "" {
-			pass = "secret"
-		}
 		if v := req.Credentials["user"]; v != "" {
 			user = v
 		}
 		if v := req.Credentials["pass"]; v != "" {
 			pass = v
 		}
+		missing := user == "" || pass == ""
+		// 安全：正式产品不再默认填 demo/secret。缺少凭据时生成占位符步骤并明确提示，
+		// 由用户本人通过 login 命令保存登录态，或在 goal 里显式提供凭据。
 		loginURL := strings.TrimSuffix(startURL, "/") + "/login"
-		steps = []Step{
-			{Action: "navigate", URL: loginURL},
-			{Action: "input", Target: "用户名", Value: user},
-			{Action: "input", Target: "密码", Value: pass},
-			{Action: "click", Target: "登录按钮"},
-			{Action: "wait", Target: "首页"},
+		if missing {
+			// 不猜凭据：只打开登录页，把控制权交还给用户本人（手动输入或 login 保存登录态）。
+			steps = []Step{{Action: "navigate", URL: loginURL}}
+			expl = fmt.Sprintf("识别为登录意图，但未提供凭据 → 仅打开登录页 %s。"+
+				"请在本窗口手动登录，或先运行 sight-browse login，或在目标里写明用户名/密码", loginURL)
+		} else {
+			steps = []Step{
+				{Action: "navigate", URL: loginURL},
+				{Action: "input", Target: "用户名", Value: user},
+				{Action: "input", Target: "密码", Value: pass},
+				{Action: "click", Target: "登录按钮"},
+				{Action: "wait", Target: "首页"},
+			}
+			expl = "识别为登录意图 → 5 步：打开登录页、填用户名/密码、提交、确认登录成功"
 		}
-		expl = fmt.Sprintf("识别为登录意图 → 5 步：打开登录页、填用户名/密码、提交、确认登录成功")
 	case "extract":
 		steps = []Step{
 			{Action: "navigate", URL: startURL},

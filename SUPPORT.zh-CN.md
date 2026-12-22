@@ -14,6 +14,7 @@
 | 站点被逐站授权拦截 | 确认自己有权操作后，**由你本人**运行 `sight-browse allow <域名>`；Agent 不能自行授权。用 `sight-browse trust` 查看当前策略。 |
 | 购买 / 提交 / 发消息被暂停 | 这是敏感操作人工审批闸门。查看可见浏览器里的审批页，运行 `sight-browse approve [once\|always]` 或 `sight-browse reject`。 |
 | 端口 / 多开冲突 | 运行 `sight-browse instance` 查看当前唯一实例；用 `sight-browse port <端口>` 改端口后重启。重复启动会自动复用已有窗口，不会多开。 |
+| REST 调用返回 401 | 每个 `/api` 请求都需本地令牌：`curl -H "Authorization: Bearer $(cat ~/.sight-browse/token)" ...`。Skill 脚本会自动携带。 |
 | 浏览器窗口关掉了 | 双击桌面「**Sight Browse**」或运行 `sight-browse desktop`。窗口始终有头、不会自动关闭。 |
 | 需要给另一个 Agent 配 Skill | 运行 `sight-browse skill [目录]` 导出与当前安装包同版本的 Skill，或从 [Releases](https://github.com/violinness/sight-browse/releases/latest) 下载 `sight-browse-skill.zip`。 |
 
