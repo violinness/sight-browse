@@ -26,8 +26,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| `dist/sight-browse-1.2.2-mac.dmg` / `-mac.pkg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；Windows 原生向导） |
+| `dist/sight-browse-1.2.2-mac.dmg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；Windows 原生向导） |
 | `dist/sight-browse-1.2.2-skill.zip` | 独立 Skill 包，解压后交给你的 Agent |
+| `dist/sight-browse-1.2.2-linux` | Linux 裸二进制（无 Linux 安装器，直接 `chmod +x` 后运行 `install`） |
 
 1. **安装软件**：双击安装包。会自动把程序装到用户目录、加入 PATH、创建桌面快捷方式、注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），并在首次启动时下载 Chromium 运行时（约 300MB，需联网）。
 2. **把 Skill 给 Agent**：解压 `sight-browse-1.2.2-skill.zip` 导入 Agent。无需手工写 MCP JSON。
@@ -45,14 +46,14 @@
 
 | 平台 | 文件 |
 |---|---|
-| Mac（Apple M 系列） | `sight-browse-1.2.2-mac-arm64` |
-| Mac（Intel） | `sight-browse-1.2.2-mac-intel` |
-| Windows | `sight-browse-1.2.2-windows.exe` |
+| Mac（Apple 芯片 / Intel） | 用 `sight-browse-1.2.2-mac.dmg`（通用版 `.app`） |
+| Windows | 用 `sight-browse-1.2.2-setup.exe` 安装器 |
 | Linux | `sight-browse-1.2.2-linux` |
 
-把它放到一个目录，例如 `~/sight-browse/`（Windows: `C:\sight-browse\`），按需改名：
-- Mac/Linux: `mv sight-browse-1.2.2-mac-arm64 sight-browse && chmod +x sight-browse`
-- Windows: 重命名 `sight-browse-1.2.2-windows.exe` 为 `sight-browse.exe`
+Linux 把它放到一个目录，例如 `~/sight-browse/`，改名并加执行权限：
+```bash
+mv sight-browse-1.2.2-linux sight-browse && chmod +x sight-browse
+```
 
 ### 2. 首次初始化（只需一次）
 
@@ -284,10 +285,9 @@ Playwright MCP 每步交互；本引擎一次提交批量执行 + DOM 精简，T
 cd engine
 go build -o sight-browse .
 
-# 交叉编译
-GOOS=darwin GOARCH=arm64 go build -o ../dist/sight-browse-1.2.2-mac-arm64 .
-GOOS=windows GOARCH=amd64 go build -o ../dist/sight-browse-1.2.2-windows.exe .
+# 交叉编译（发布产物）
 GOOS=linux GOARCH=amd64 go build -o ../dist/sight-browse-1.2.2-linux .
+# macOS 用 packaging/build.sh 构建通用 .app/.dmg；Windows 用 packaging/windows/build.sh 构建 setup.exe
 ```
 
 技术栈：Go + playwright-go（Playwright 官方 Go 绑定），无 Node 运行时依赖。

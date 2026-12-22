@@ -4,11 +4,10 @@
 
 ## 安装软件（一次性）
 
-1. 下载对应平台的二进制：
-   - macOS Apple 芯片：`sight-browse-1.2.2-mac-arm64`
-   - macOS Intel：`sight-browse-1.2.2-mac-intel`
-   - Windows：`sight-browse-1.2.2-windows.exe`
-   - Linux：`sight-browse-1.2.2-linux`
+1. 下载对应平台的安装包/二进制（GitHub Releases）：
+   - macOS：`sight-browse-1.2.2-mac.dmg`（通用版，支持 Apple 芯片与 Intel）
+   - Windows：`sight-browse-1.2.2-setup.exe`（原生安装器）
+   - Linux：`sight-browse-1.2.2-linux`（裸二进制）
 
 2. 放到 PATH 目录，例如：
    - macOS/Linux：`~/.local/bin/sight-browse`，并 `chmod +x`
