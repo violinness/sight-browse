@@ -350,6 +350,9 @@ func (d *MockDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 }
 
 func (d *MockDriver) Wait(page *Page, target string) error {
+	if page == nil {
+		return fmt.Errorf("wait 之前需要先 navigate")
+	}
 	nt := normalize(target)
 	for _, n := range flatten(page.Nodes) {
 		blob := n.Name + n.Text + n.Placeholder

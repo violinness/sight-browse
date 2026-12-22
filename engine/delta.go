@@ -80,6 +80,18 @@ func sortDeltaElements(es []Element) {
 	})
 }
 
+// compactSnapshotJSON 用短 key 生成给 AI 消费的精简快照 JSON（与 MockDriver.Snapshot 口径一致）。
+func compactSnapshotJSON(url string, el []Element) string {
+	ces := make([]compactElement, 0, len(el))
+	for _, e := range el {
+		ces = append(ces, compactElement{I: e.ID, R: e.Role, N: e.Name, P: e.Placeholder, T: e.Text})
+	}
+	return mustJSON(struct {
+		U string           `json:"u"`
+		E []compactElement `json:"e"`
+	}{U: url, E: ces})
+}
+
 // ObserveSnapshotDelta 取当前会话页面快照并相对上一次观察给出元素级增量。
 // 与 Execute 共用 execMu，避免与任务执行并发访问页面状态。
 func (e *Engine) ObserveSnapshotDelta(id string) (PageSnapshot, *SnapshotDelta, bool) {
@@ -91,10 +103,7 @@ func (e *Engine) ObserveSnapshotDelta(id string) (PageSnapshot, *SnapshotDelta, 
 	}
 	snap := e.driver.Snapshot(sess.page, true)
 	sortElements(snap.Elements)
-	snap.CompactJSON = mustJSON(struct {
-		U string    `json:"u"`
-		E []Element `json:"e"`
-	}{U: snap.URL, E: snap.Elements})
+	snap.CompactJSON = compactSnapshotJSON(snap.URL, snap.Elements)
 
 	e.mu.Lock()
 	prev := sess.deltaElems

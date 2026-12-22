@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	appVersion    = "1.3.1"
+	appVersion    = "1.3.2"
 	driverVersion = "1.62.1" // 与 playwright-go v0.6201.1 内置 CLI 一致
 )
 

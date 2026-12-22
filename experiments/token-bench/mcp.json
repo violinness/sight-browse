@@ -1,0 +1,21 @@
+{
+  "run_task": {
+    "is_error": false,
+    "chars": 15724,
+    "o200k": 5100,
+    "cl100k": 5048,
+    "head": "成功: true\n交互轮次: 8 → 1\nToken(估算): 58832 → 4160 (省 93%)\n最终页面: https://github.com/microsoft/playwright\n精简结果:\n{\"u\":\"https://github.com/microsoft/playwright\",\"e\":[{\"i\":\"n0\",\"r\":\"link\",\"n\":\"Skip to content\",\"t\":\"Skip to content\"},{\"i\":\"n10\",\"r\":\"button\",\"n\":\"Search or jump to, type / to search\",\"t\":\"Search/\"},{\"i\":\"n100\",\"r\":\"link\",\"n\":\".editorconfig, (File)\",\"t\":\".editorconfig\"},{\"i\":\"n101\",\"r\":\"link\",\""
+  },
+  "goal": {
+    "goal": "打开 https://github.com/microsoft/playwright 并读取内容",
+    "goal_tokens": {
+      "o200k": 13,
+      "cl100k": 15
+    },
+    "is_error": false,
+    "chars": 21321,
+    "o200k": 7019,
+    "cl100k": 6981,
+    "head": "目标: 打开 https://github.com/microsoft/playwright 并读取内容\n意图: extract | 编译来源: rule | 编译token=***\n引擎拆解: 识别为提取意图 → 打开页面并提取精简结构\n步骤: 2 步 | 成功: true | 最终页面: https://github.com/microsoft/playwright\ntoken=*** → 5342 (省 64%)\n精简结果:\n{\"u\":\"https://github.com/microsoft/playwright\",\"e\":[{\"i\":\"n0\",\"r\":\"link\",\"n\":\"Skip to content\",\"t\":\"Skip to content\"},{\"i\":\"n10\",\"r\":\"button\",\"n\":\"Search or jump to, type / to search"
+  }
+}

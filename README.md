@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.3.1">★ Public Release v1.3.1 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.3.2">★ Public Release v1.3.2 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
@@ -51,17 +51,17 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.3.1-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.3.1-setup.exe` (Windows) | Installs the app, CLI and MCP registration; uses Microsoft Edge as the default engine and falls back to Chromium when Edge is not installed |
-| **One Skill** | `sight-browse-1.3.1-skill.zip` | Unzip and give to your Agent so it can call the local browser |
+| **Installer** (pick one) | `sight-browse-1.3.2-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.3.2-setup.exe` (Windows) | Installs the app, CLI and MCP registration; uses Microsoft Edge as the default engine and falls back to Chromium when Edge is not installed |
+| **One Skill** | `sight-browse-1.3.2-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
 1. Install the package (macOS: run `.pkg` for an automatic install to `/Applications` + `/usr/local/bin`; Windows: run `.exe`). If Microsoft Edge is installed, it is used as the browser engine with Edge's own localized new tab page; otherwise the Chromium runtime (~300 MB, with automatic mirror fallback) is downloaded on first launch.
-2. Give `sight-browse-1.3.1-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
+2. Give `sight-browse-1.3.2-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
 3. Double-click **Sight Browse** to open a normal Edge window (Microsoft Edge engine, Chromium fallback) with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 
 > macOS ad-hoc builds are not notarized: if prompted "developer cannot be verified", right-click → **Open**.
 > You can also export the exact bundled Skill anytime with `sight-browse skill [directory]`.
 
-**Linux:** grab `sight-browse-1.3.1-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
+**Linux:** grab `sight-browse-1.3.2-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
 
 ---
 
@@ -69,7 +69,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 ### A. Skill (simplest)
 
-Install `sight-browse-1.3.1-skill.zip` into the Agent's skills directory, then:
+Install `sight-browse-1.3.2-skill.zip` into the Agent's skills directory, then:
 
 ```bash
 python3 scripts/sight.py goal "Search for MacBook and list prices"

@@ -122,6 +122,21 @@ func TestMCPBrowseScreenshotReturnsImageBlock(t *testing.T) {
 	}
 }
 
+// wait-only 任务不应在传统模拟路径触发空指针 panic，应正常返回失败。
+func TestWaitOnlyTaskDoesNotPanic(t *testing.T) {
+	e := NewEngine(&MockDriver{})
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("wait-only task panicked: %v", r)
+		}
+	}()
+	res := e.Execute(Task{Name: "wait-only", SessionID: "w", Options: DefaultOptions(),
+		Steps: []Step{{Action: "wait", Target: "anything"}}})
+	if res.Success {
+		t.Fatal("wait-only 任务不应成功")
+	}
+}
+
 func TestComputeDeltaAndFormat(t *testing.T) {
 	prev := map[string]Element{
 		elementKey(Element{Role: "link", Name: "首页", Text: "首页"}):   {Role: "link", Name: "首页", Text: "首页"},

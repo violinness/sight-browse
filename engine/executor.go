@@ -210,10 +210,8 @@ func (e *Engine) Execute(task Task) TaskResult {
 	if page != nil {
 		snap = driver.Snapshot(page, opts.CompactDOM)
 		sortElements(snap.Elements)
-		snap.CompactJSON = mustJSON(struct {
-			U string    `json:"u"`
-			E []Element `json:"e"`
-		}{U: snap.URL, E: snap.Elements})
+		// 短 key 精简序列化（与 /api/snapshot 口径一致）：同一页面 token 约为完整字段名的一半。
+		snap.CompactJSON = compactSnapshotJSON(snap.URL, snap.Elements)
 
 		h := hashString(snap.CompactJSON)
 		e.mu.Lock()
@@ -515,6 +513,9 @@ func (d *MockDriver) runStepForSim(s Step, page **Page, inputs map[string]string
 		}
 		sr.Locate = info
 	case "wait":
+		if *page == nil {
+			return fmt.Errorf("no page")
+		}
 		return d.Wait(*page, s.Target)
 	}
 	return nil
