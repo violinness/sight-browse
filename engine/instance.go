@@ -48,18 +48,6 @@ func readInstance() *instanceInfo {
 
 func removeInstance() { _ = os.Remove(instanceFile()) }
 
-// processAlive 判断 PID 是否仍是本机的活进程。
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	return p.Signal(nil) == nil
-}
-
 // portInUse 判断端口是否已有服务监听。
 func portInUse(port int) bool {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
