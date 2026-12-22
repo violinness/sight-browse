@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="./logo.png"><img src="./logo.png" width="120" alt="Sight Browse" /></a>
+</p>
+
 # sight-browse — 给 AI Agent 用的浏览器执行引擎
 
 一个**单文件**浏览器执行引擎。让 AI 一次提交任务，引擎批量完成整套浏览器操作，只回传精简结果。
