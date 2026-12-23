@@ -125,8 +125,13 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 
 	// 支持独立标签页的驱动：每个会话绑定自己的标签页，切会话只切标签，
 	// 不重新导航，也不会打断其它会话的页面。
+	if taskWantsBinding(task.Steps) {
+		if setter, ok := driver.(interface{ SetActiveSession(string) }); ok {
+			setter.SetActiveSession(sid)
+		}
+	}
 	tabBound := false
-	if std, ok := driver.(SessionTabDriver); ok && len(task.Steps) > 0 {
+	if std, ok := driver.(SessionTabDriver); ok && len(task.Steps) > 0 && taskNeedsPageTab(task.Steps) {
 		if p, err := std.ActivateSessionTab(sid); err == nil && p != nil {
 			page = p
 			sess.page = p
@@ -617,6 +622,9 @@ func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **
 			}
 			sr.Detail = mustJSON(snaps)
 		case "tab_open":
+			if strings.TrimSpace(s.URL) == "" {
+				return fmt.Errorf("tab_open 需要 url（不支持创建空白标签页）")
+			}
 			dec := globalTrust.CheckAccess(s.URL)
 			if !dec.Allowed && dec.Kind == AccessUntrusted {
 				if askConsent != nil && askConsent(dec.Domain, dec.Reason) {
@@ -633,19 +641,41 @@ func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **
 			*page = p
 			sr.Detail = fmt.Sprintf("已打开新标签: %s", p.URL)
 		case "tab_select":
-			p, err := td.SelectTab(s.Index)
+			idx, err := resolveTabIndex(td, s)
+			if err != nil {
+				return err
+			}
+			p, err := td.SelectTab(idx)
 			if err != nil {
 				return err
 			}
 			*page = p
-			sr.Detail = fmt.Sprintf("已切换到标签 %d: %s", s.Index, p.URL)
+			sr.Detail = fmt.Sprintf("已切换到标签 %d: %s", idx, p.URL)
 		case "tab_close":
-			p, err := td.CloseTab(s.Index)
+			idx, err := resolveTabIndex(td, s)
+			if err != nil {
+				return err
+			}
+			var closed TabInfo
+			if before, lerr := td.Tabs(); lerr == nil {
+				for _, t := range before {
+					if t.Index == idx {
+						closed = t
+						break
+					}
+				}
+			}
+			p, err := td.CloseTab(idx)
 			if err != nil {
 				return err
 			}
 			*page = p
-			sr.Detail = fmt.Sprintf("已关闭标签 %d", s.Index)
+			remaining := ""
+			if after, lerr := td.Tabs(); lerr == nil {
+				remaining = tabListLine(after)
+			}
+			sr.Detail = fmt.Sprintf("已关闭标签 #%d [%s] %s；剩余标签: %s（索引已重排，后续请先重新 tabs 或用稳定 id）",
+				idx, closed.ID, firstNonEmpty(closed.URL, "about:blank"), remaining)
 		case "tab_group":
 			if err := td.GroupTabs(s.Value); err != nil {
 				return err

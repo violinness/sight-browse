@@ -6,6 +6,27 @@ agent_created: true
 
 # sight-browse Browser Engine
 
+## Hard rules (must follow)
+
+1. **Use sight-browse, not the built-in/side browser.** For browser tasks use this
+   engine (`sight-browse agent ...` or MCP `browse_*`). Only switch to another browser
+   tool when the user explicitly asks for it, or when `sight-browse agent find` fails.
+2. **Act with snapshots, not screenshots.** Read the compact structure and act by
+   semantic name or element ref (`e12`); confirm each step with the returned delta /
+   snapshot. Never take a screenshot as routine step confirmation.
+3. **Screenshots are for visual checks only** (layout, styling, charts, modal or
+   canvas rendering). Before taking one, run `tabs` and ensure: the target tab is
+   `active` and `bound`, there is no stray `about:blank` or duplicate tab, and check
+   the returned `url`/`title` are not empty. Blank or wrong-tab shots are not evidence.
+4. **Tab hygiene.** Keep one working tab per task unless comparing pages. After
+   `tab-close`, indices renumber — use the stable tab `id` (`t3`) for
+   `tab-select`/`tab-close`, or re-list `tabs` before any index operation. Never call
+   `tab-close 0`, `tab-close 1` from a stale list.
+5. **If a snapshot looks stale** (old page after hash/SPA switch, hidden drawer or
+   keep-alive content, missing active elements), do **not** fall back to screenshots.
+   Re-run `tabs`, confirm the right tab is `active`/`bound`, re-`navigate` to the
+   current URL, or wait briefly and re-snapshot. If it still repeats, report the bug.
+
 ## What it is
 
 `sight-browse` is a local, headed browser execution engine. An Agent submits either a
@@ -114,11 +135,11 @@ shape; its structured data uses tuples with the `f` legend (see below).
 ## Tabs, downloads and uploads
 
 ```bash
-sight-browse agent tabs                        # list all tabs
+sight-browse agent tabs                        # list tabs: index, stable id (t1/t2), url, title, active, bound
 sight-browse agent tabs-read                   # read all tabs at once (best for comparison)
-sight-browse agent tab-open <url>
-sight-browse agent tab-select <index>
-sight-browse agent tab-close <index>
+sight-browse agent tab-open <url>              # url required; never creates about:blank tabs
+sight-browse agent tab-select <index|id>
+sight-browse agent tab-close <index|id>        # prefer id (e.g. t3): indices renumber after close
 sight-browse agent tab-group <name>
 sight-browse agent download <button name> [dir]
 sight-browse agent upload <input name> <local file> [selector]
@@ -157,11 +178,14 @@ Screenshots can be annotated with the same element refs: pass `mark: true` to
 `browse_screenshot` (or `--mark` on the CLI) to get a picture with ref labels drawn on
 top, so a multimodal model can match what it sees to what it can click.
 
-## Seeing the page (built-in screenshots)
+## Seeing the page (built-in screenshots — visual checks only)
 
 Use the engine's own screenshot instead of OS/desktop capture — it renders directly
 from the browser core, works when the window is minimized/occluded/behind other windows,
-and launches the browser automatically if needed.
+and launches the browser automatically if needed. **Only for visual verification**
+(layout, styling, charts, modals); for actions and assertions use snapshots and deltas.
+The screenshot targets the session-bound tab; verify the returned `url`/`title` before
+trusting it, and fix tab state first if they are blank.
 
 - MCP: `browse_screenshot` (optional `full_page`, `selector`, `format`, `quality`, `path`)
 - CLI: `sight-browse agent screenshot [path] [--full] [--selector CSS]` (prints path and dimensions)

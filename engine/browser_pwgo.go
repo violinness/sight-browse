@@ -38,6 +38,10 @@ type PwGoDriver struct {
 	sessionTabs   map[string]playwright.Page // 会话 -> 专属标签页
 	activeSession string                     // 最近一次激活的会话，用于页面切换时同步其标签绑定
 
+	// 标签稳定标识：tab-close 后索引会重排，用 t1/t2 这类 ID 指代标签可避免误关。
+	tabIDs map[playwright.Page]string
+	tabSeq int
+
 	// userPages 记录任务开始前已存在的用户标签页（copy-on-write 原子映射）：
 	// 任务期间新出现或被驱动操作的页面一律视为 Agent 页受导航守卫约束，
 	// 避免新标签/弹窗在 agentPage 切换前绕过守卫；用户原有标签不受拦截。
@@ -141,6 +145,55 @@ func (d *PwGoDriver) bindActivePageLocked(p playwright.Page) {
 	d.sessionTabs[d.activeSession] = p
 }
 
+// SetActiveSession 记录当前会话，使后续新开/切换的标签绑定到它。
+// 只记录会话名，不预先创建标签（避免仅列表/新开标签的任务留下 about:blank）。
+func (d *PwGoDriver) SetActiveSession(key string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.activeSession = key
+}
+
+// ActivateExistingSessionTab 只切换到该会话已存在且未关闭的标签；
+// 标签已被关闭/从未创建时返回 false，不会新建空白标签（供截图/观察使用）。
+func (d *PwGoDriver) ActivateExistingSessionTab(key string) (*Page, bool) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if p, ok := d.sessionTabs[key]; ok && p != nil && !p.IsClosed() {
+		_ = p.BringToFront()
+		d.usePage(p)
+		d.activeSession = key
+		pg, err := d.buildPageFrom(p)
+		if err != nil {
+			return nil, false
+		}
+		return pg, true
+	}
+	return nil, false
+}
+
+// tabIDLocked 返回标签的稳定 ID（t1/t2…），关闭其它标签后也不变。
+// 调用方必须持有 d.mu。
+func (d *PwGoDriver) tabIDLocked(p playwright.Page) string {
+	if d.tabIDs == nil {
+		d.tabIDs = map[playwright.Page]string{}
+	}
+	for pg := range d.tabIDs {
+		if pg == nil || pg.IsClosed() {
+			delete(d.tabIDs, pg)
+		}
+	}
+	if id, ok := d.tabIDs[p]; ok {
+		return id
+	}
+	d.tabSeq++
+	id := fmt.Sprintf("t%d", d.tabSeq)
+	d.tabIDs[p] = id
+	return id
+}
+
 // ActivateSessionTab 激活（必要时创建）某会话专属标签页，返回该标签页的页面模型。
 // 第一个会话复用当前活动标签，保持单 Agent 时的原有体验（不会多开标签）。
 func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {
@@ -152,10 +205,13 @@ func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {
 	if d.sessionTabs == nil {
 		d.sessionTabs = map[string]playwright.Page{}
 	}
+	bound := map[playwright.Page]struct{}{}
 	for k, p := range d.sessionTabs {
-		if p.IsClosed() {
+		if p == nil || p.IsClosed() {
 			delete(d.sessionTabs, k)
+			continue
 		}
+		bound[p] = struct{}{}
 	}
 	if p, ok := d.sessionTabs[key]; ok {
 		_ = p.BringToFront()
@@ -169,11 +225,28 @@ func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {
 		d.markGuarded(d.page) // 首个会话复用当前标签时，它从用户页转为 Agent 受控页
 		return d.buildPageFrom(d.page)
 	}
-	p, err := d.context.NewPage()
-	if err != nil {
-		return nil, err
+	// 复用尚未绑定任何会话的 about:blank 标签，避免每开一个会话就多留一个空白页。
+	var p playwright.Page
+	for _, cand := range d.context.Pages() {
+		if cand == nil || cand.IsClosed() {
+			continue
+		}
+		if _, used := bound[cand]; used {
+			continue
+		}
+		if strings.TrimSpace(cand.URL()) == "about:blank" {
+			p = cand
+			break
+		}
 	}
-	d.installDialogHandler(p)
+	if p == nil {
+		var err error
+		p, err = d.context.NewPage()
+		if err != nil {
+			return nil, err
+		}
+		d.installDialogHandler(p)
+	}
 	d.sessionTabs[key] = p
 	_ = p.BringToFront()
 	d.usePage(p)
@@ -407,17 +480,18 @@ func (d *PwGoDriver) EnsureStarted() error {
 		pw.Stop()
 		return err
 	}
-	// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
-	installNavigationGuard(ctx, d.navGuardHooks())
-	d.startNetworkCapture(ctx)
-	page, err := ctx.NewPage()
+	// 临时上下文（显式 BF_PROFILE 模式）：同样打开起始页，不保留 about:blank。
+	// 起始页加载完成后再挂载导航守卫，避免把用户配置的起始页误拦。
+	page, err := prepareInitialBrowserPage(ctx, resolveStartPage(engineKind))
 	if err != nil {
 		ctx.Close()
 		browser.Close()
 		pw.Stop()
 		return err
 	}
-	// 无痕上下文里内置新标签页不可用；保留 about:blank，不额外注入自定义起始页。
+	// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
+	installNavigationGuard(ctx, d.navGuardHooks())
+	d.startNetworkCapture(ctx)
 	d.installDialogHandler(page)
 	d.pw, d.context, d.started = pw, ctx, true
 	d.usePage(page)
@@ -472,29 +546,51 @@ func initialPageURL(engineKind string) string {
 
 // prepareInitialBrowserPage 复用/创建页面并打开浏览器自己的默认新标签页
 // （Edge 会按地区跳转到对应默认页；Chromium 为内置新标签页）。
+// 优先复用已有业务页，其次才用 about:blank；其余标签（含旧会话恢复的多个标签）
+// 一律关闭，保证启动后只有一个干净的起始页，不留下空白标签。
 func prepareInitialBrowserPage(ctx playwright.BrowserContext, startURL string) (playwright.Page, error) {
 	pages := ctx.Pages()
 	var page playwright.Page
-	var err error
-	if len(pages) > 0 {
-		page = pages[0]
-	} else {
+	for _, p := range pages {
+		if p == nil || p.IsClosed() {
+			continue
+		}
+		if page == nil {
+			page = p
+		}
+		if u := strings.TrimSpace(p.URL()); u != "" && u != "about:blank" {
+			page = p
+			break
+		}
+	}
+	if page == nil {
+		var err error
 		page, err = ctx.NewPage()
 		if err != nil {
 			return nil, err
 		}
 	}
-	// 只保留一个页面：如果 profile 恢复了上次会话的多个标签（旧版本起始页/示例页等），
-	// 启动时关闭多余标签，保证用户看到的是一个干净的默认页。
-	for _, extra := range pages[1:] {
-		if extra != nil {
+	// 只保留一个页面：关闭其余标签（包括 profile 恢复的多余标签/空白页）。
+	for _, extra := range ctx.Pages() {
+		if extra != nil && extra != page && !extra.IsClosed() {
 			_ = extra.Close()
 		}
 	}
-	_, _ = page.Goto(startURL, playwright.PageGotoOptions{
-		WaitUntil: playwright.WaitUntilStateDomcontentloaded,
-		Timeout:   playwright.Float(10000),
-	})
+	if strings.TrimSpace(startURL) != "" {
+		if _, err := page.Goto(startURL, playwright.PageGotoOptions{
+			WaitUntil: playwright.WaitUntilStateDomcontentloaded,
+			Timeout:   playwright.Float(10000),
+		}); err != nil {
+			// 起始页加载失败（离线/超时）时尽量回退默认页，避免停在 about:blank。
+			if fallback := initialPageURL(activeBrowserEngine()); fallback != "" && fallback != startURL {
+				_, _ = page.Goto(fallback, playwright.PageGotoOptions{
+					WaitUntil: playwright.WaitUntilStateDomcontentloaded,
+					Timeout:   playwright.Float(5000),
+				})
+			}
+		}
+	}
+	_ = page.BringToFront()
 	return page, nil
 }
 
@@ -548,6 +644,56 @@ func (d *PwGoDriver) KeepWindowOpen() {
 	}
 }
 
+// domSettleJS 等待 DOM 在 short quiet 窗口内不再变化（最多 max 毫秒），
+// 专门解决 SPA / hash 路由切换后框架尚未渲染完、快照仍读到上一页结构的问题。
+const domSettleJS = `(arg) => new Promise((resolve) => {
+  const quiet = (arg && arg.quiet) || 120;
+  const max = (arg && arg.max) || 1200;
+  let timer = null;
+  let done = false;
+  let obs = null;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    try { if (obs) obs.disconnect(); } catch (e) {}
+    resolve(true);
+  };
+  const arm = () => {
+    if (done) return;
+    clearTimeout(timer);
+    timer = setTimeout(finish, quiet);
+  };
+  try {
+    obs = new MutationObserver(arm);
+    obs.observe(document.documentElement || document, { subtree: true, childList: true, attributes: true, characterData: true });
+  } catch (e) { finish(); return; }
+  arm();
+  setTimeout(finish, max);
+})`
+
+// sameDocumentURL 判断两个地址是否只在 hash 上不同（同文档导航）。
+func sameDocumentURL(a, b string) bool {
+	if a == b {
+		return true
+	}
+	strip := func(s string) string {
+		if i := strings.IndexByte(s, '#'); i >= 0 {
+			return s[:i]
+		}
+		return s
+	}
+	return strip(a) == strip(b)
+}
+
+// waitForDOMSettle 等待页面 DOM 稳定后再采集快照；超时后继续，不阻塞失败。
+func (d *PwGoDriver) waitForDOMSettle(p playwright.Page, quietMS, maxMS int) {
+	if p == nil || p.IsClosed() {
+		return
+	}
+	_, _ = p.Evaluate(domSettleJS, map[string]interface{}{"quiet": quietMS, "max": maxMS})
+}
+
 func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 	if err := d.EnsureStarted(); err != nil {
 		return nil, err
@@ -555,6 +701,7 @@ func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	beforeURL := d.page.URL()
 	target := url
 	waitUntil := playwright.WaitUntilState("domcontentloaded")
 	resp, err := d.page.Goto(target, playwright.PageGotoOptions{
@@ -567,6 +714,17 @@ func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 		if reason := DetectChallenge("", "", resp.Status()); reason != "" {
 			return nil, fmt.Errorf("%s；引擎已暂停，请到可见浏览器窗口人工处理（不自动绕过）", reason)
 		}
+	}
+	// 同文档（hash/history）导航：Goto 会立即返回，等网络安静并等 SPA 把新视图渲染稳定后再取快照；
+	// 整页导航：同样等网络安静与 DOM 静默，避免读到水合前的旧骨架。
+	if resp == nil || sameDocumentURL(beforeURL, d.page.URL()) {
+		_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
+			State: playwright.LoadStateNetworkidle, Timeout: playwright.Float(600)})
+		d.waitForDOMSettle(d.page, 180, 1500)
+	} else {
+		_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
+			State: playwright.LoadStateNetworkidle, Timeout: playwright.Float(700)})
+		d.waitForDOMSettle(d.page, 150, 1000)
 	}
 	pg, err := d.buildPage()
 	if err != nil {
@@ -863,11 +1021,12 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 			d.bindActivePageLocked(np)
 		}
 	}
-	// 智能等待：有导航时等新文档加载，SPA 时等网络安静一小段时间，避免读到半渲染的 DOM。
+	// 智能等待：有导航时等新文档加载，SPA 时等网络安静与 DOM 静默，避免读到半渲染的旧 DOM。
 	_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
 		State: playwright.LoadStateDomcontentloaded, Timeout: playwright.Float(2000)})
 	_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
 		State: playwright.LoadStateNetworkidle, Timeout: playwright.Float(800)})
+	d.waitForDOMSettle(d.page, 120, 900)
 	return d.buildPage()
 }
 

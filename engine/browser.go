@@ -58,9 +58,11 @@ type PageDriver interface {
 // TabInfo 描述一个已打开的浏览器标签页。
 type TabInfo struct {
 	Index  int    `json:"index"`
+	ID     string `json:"id,omitempty"` // 稳定标识（t1/t2…），关闭其它标签后不变，可用于 tab-close/tab-select
 	URL    string `json:"url"`
 	Title  string `json:"title"`
-	Active bool   `json:"active"`
+	Active bool   `json:"active"` // 是否为可见窗口当前活动标签
+	Bound  bool   `json:"bound"`  // 是否为当前会话绑定的标签（snapshot / screenshot 的目标）
 	Group  string `json:"group,omitempty"`
 }
 
@@ -94,6 +96,12 @@ type TabDriver interface {
 // 切换会话也无需重新导航。
 type SessionTabDriver interface {
 	ActivateSessionTab(key string) (*Page, error)
+}
+
+// ExistingSessionTabDriver 是可选能力：只切换到该会话已存在且未关闭的标签，
+// 不存在时返回 false（截图/观察不得为了读取而凭空新建 about:blank）。
+type ExistingSessionTabDriver interface {
+	ActivateExistingSessionTab(key string) (*Page, bool)
 }
 
 // ---------- 内置模拟电商站 ----------

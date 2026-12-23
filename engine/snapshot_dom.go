@@ -6,7 +6,9 @@ const maxSnapshotNodes = 600
 // snapshotJS 在页面里构建给 Agent 看的精简结构（替代原先简单的 querySelectorAll）：
 //   - 推断语义角色（显式 role 优先，否则按标签/类型推断），只保留有意义的元素；
 //   - 穿透 open shadow root；
-//   - 用 checkVisibility 判断真实可见性（含祖先 display:none / visibility / opacity）；
+//   - 用 checkVisibility 判断真实可见性，并整块跳过隐藏分支（keep-alive 旧页面、
+//     aria-hidden / inert / hidden 抽屉、opacity:0 / content-visibility:hidden 容器）；
+//   - 跳过平移出视口的抽屉/弹层（translateX/translateY ±100%、left:-9999px）；
 //   - 附带可访问名、当前值、勾选/禁用状态、链接地址、下拉框选项；
 //   - 给每个元素分配稳定的 data-sb-ref（e12 形式），后续 click/input 可直接按 ref 定位；
 //     传入 prefix 时（iframe 场景，如 "f2:"）生成带前缀的引用，保证跨 frame 唯一。
@@ -73,57 +75,89 @@ const snapshotJS = `(prefix) => {
     if (title) return clean(title, 80);
     return clean(el.innerText || el.value || el.textContent, 80);
   };
+  const composedParent = (n) => {
+    if (!n) return null;
+    if (n.parentElement) return n.parentElement;
+    const rn = n.getRootNode && n.getRootNode();
+    return rn && rn.host ? rn.host : null;
+  };
+  // 整块隐藏的分支：直接跳过子树（keep-alive 的旧页面、隐藏抽屉、aria-hidden 背景层）。
+  // visibility:hidden 不在这里跳过——子元素仍可显式设置 visibility:visible 覆盖。
+  const hiddenBranch = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.hasAttribute('hidden') || el.hasAttribute('inert')) return true;
+    if (el.getAttribute('aria-hidden') === 'true') return true;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none') return true;
+    if (cs.contentVisibility === 'hidden') return true;
+    if (cs.opacity === '0') return true;
+    return false;
+  };
   const isVisible = (el) => {
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return false;
     try {
-      if (typeof el.checkVisibility === 'function') {
-        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-      }
+      if (typeof el.checkVisibility === 'function' &&
+          !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
     } catch (e) {}
-    const cs = getComputedStyle(el);
-    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    // 横向完全在视口外：translateX(±100%) 的左右抽屉、left:-9999px 的隐藏控件。
+    if (vw > 0 && (r.right <= 0 || r.left >= vw)) return false;
+    // fixed 抽屉/弹层完全在视口上下之外：translateY(±100%) 的顶部/底部抽屉。
+    let fixed = false;
+    for (let n = el; n && n.nodeType === 1; n = composedParent(n)) {
+      const cs = getComputedStyle(n);
+      if (cs.position === 'fixed') { fixed = true; break; }
+    }
+    if (fixed && vh > 0 && (r.bottom <= 0 || r.top >= vh)) return false;
+    // 文档坐标完全在页面范围之外（绝对定位的离屏抽屉/弹层）；首屏下方的正常内容仍保留。
+    const docH = Math.max(document.documentElement.scrollHeight || 0, document.body ? document.body.scrollHeight : 0);
+    if (docH > 0) {
+      const docTop = r.top + window.scrollY;
+      const docBottom = r.bottom + window.scrollY;
+      if (docBottom <= 0 || docTop >= docH) return false;
+    }
+    return true;
   };
   const out = [];
   const seen = new Set();
-  const visit = (root) => {
-    for (const el of root.querySelectorAll('*')) {
+  const walk = (root) => {
+    const kids = root.children || [];
+    for (let i = 0; i < kids.length; i++) {
       if (out.length >= MAX_ELEMENTS) return;
+      const el = kids[i];
       if (seen.has(el)) continue;
       seen.add(el);
       const shadow = el.shadowRoot;
+      if (hiddenBranch(el)) continue;
       const role = ((el.getAttribute('role') || '') || implicitRole(el)).toLowerCase();
-      if (!role || role === 'presentation' || role === 'none' || role === 'generic') {
-        if (shadow) visit(shadow);
-        continue;
+      if (role && role !== 'presentation' && role !== 'none' && role !== 'generic' && isVisible(el)) {
+        let ref = el.getAttribute(REF);
+        if (!ref) {
+          ref = prefix + 'e' + (++window.__sbRefSeq);
+          el.setAttribute(REF, ref);
+        }
+        const rec = {
+          r: ref, ro: role, tag: el.tagName.toLowerCase(), n: nameOf(el, role),
+          ph: clean(el.getAttribute('placeholder'), 60),
+          ty: clean(el.getAttribute('type'), 20),
+          href: clean(el.getAttribute('href'), 120),
+          dis: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+        };
+        if (VALUE_ROLES.has(role) && typeof el.value === 'string' && el.value) rec.v = clean(el.value, 60);
+        if (role === 'checkbox' || role === 'radio' || role === 'switch') rec.ck = !!el.checked;
+        if (rec.tag === 'select') {
+          const os = Array.from(el.options || []).map((o) => (o.value || o.text || '').trim())
+            .filter(Boolean).slice(0, 15);
+          if (os.length) rec.tx = os.join('|');
+        }
+        out.push(rec);
       }
-      if (!isVisible(el)) {
-        if (shadow) visit(shadow);
-        continue;
-      }
-      let ref = el.getAttribute(REF);
-      if (!ref) {
-        ref = prefix + 'e' + (++window.__sbRefSeq);
-        el.setAttribute(REF, ref);
-      }
-      const rec = {
-        r: ref, ro: role, tag: el.tagName.toLowerCase(), n: nameOf(el, role),
-        ph: clean(el.getAttribute('placeholder'), 60),
-        ty: clean(el.getAttribute('type'), 20),
-        href: clean(el.getAttribute('href'), 120),
-        dis: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
-      };
-      if (VALUE_ROLES.has(role) && typeof el.value === 'string' && el.value) rec.v = clean(el.value, 60);
-      if (role === 'checkbox' || role === 'radio' || role === 'switch') rec.ck = !!el.checked;
-      if (rec.tag === 'select') {
-        const os = Array.from(el.options || []).map((o) => (o.value || o.text || '').trim())
-          .filter(Boolean).slice(0, 15);
-        if (os.length) rec.tx = os.join('|');
-      }
-      out.push(rec);
-      if (shadow) visit(shadow);
+      if (shadow) walk(shadow);
+      if (el.children && el.children.length) walk(el);
     }
   };
-  visit(document);
+  walk(document.documentElement || document);
   return out;
 }`

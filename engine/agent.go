@@ -328,8 +328,8 @@ const agentUsage = `sight-browse agent - 原生 Skill 桥接命令（不需要 P
   sight-browse agent screenshot [路径] [--full] [--mark] [--selector CSS] [--format png|jpeg]
   sight-browse agent click <语义目标> [session]       点击
   sight-browse agent input <目标> <值> [session]      输入
-  sight-browse agent tabs | tabs-read                标签页列表 / 一次读取全部标签
-  sight-browse agent tab-open <url> | tab-select <n> | tab-close <n> | tab-group <名>
+  sight-browse agent tabs | tabs-read                标签页列表（含稳定 id / active / bound）/ 一次读取全部标签
+  sight-browse agent tab-open <url> | tab-select <n|id> | tab-close <n|id> | tab-group <名>
   sight-browse agent download <按钮名> [目录]
   sight-browse agent upload <输入框名> <本地文件> [selector]
   sight-browse agent login-status | trust-status     登录态 / 信任策略
@@ -481,16 +481,22 @@ func agentCmdInteractive(cmd string, args []string) {
 		}
 		agentOut(map[string]interface{}{"ok": jBool(res, "success"), "text": text})
 	default:
-		atoi := func(s string) int {
-			n, _ := strconv.Atoi(strings.TrimSpace(s))
-			return n
+		tabStep := func(action, raw string) map[string]interface{} {
+			raw = strings.TrimSpace(raw)
+			step := map[string]interface{}{"action": action}
+			if n, err := strconv.Atoi(raw); err == nil {
+				step["index"] = n
+			} else if raw != "" {
+				step["tab_id"] = raw // 稳定 ID（如 t3），关闭其它标签后不重排
+			}
+			return step
 		}
 		actions := map[string]map[string]interface{}{
 			"tabs":       {"action": "tabs"},
 			"tabs-read":  {"action": "tabs_read"},
 			"tab-open":   {"action": "tab_open", "url": arg(0)},
-			"tab-select": {"action": "tab_select", "index": atoi(arg(0))},
-			"tab-close":  {"action": "tab_close", "index": atoi(arg(0))},
+			"tab-select": tabStep("tab_select", arg(0)),
+			"tab-close":  tabStep("tab_close", arg(0)),
 			"tab-group":  {"action": "tab_group", "value": arg(0)},
 			"download":   {"action": "download", "target": arg(0), "value": arg(1)},
 			"upload":     {"action": "upload", "target": arg(0), "file": arg(1), "selector": arg(2)},

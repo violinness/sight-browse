@@ -112,7 +112,8 @@ var mcpTools = []mcpTool{
 							"target":        map[string]interface{}{"type": "string", "description": "语义目标（如 搜索框 / 登录按钮），或上一次快照里的元素引用（如 e12）"},
 							"value":         map[string]interface{}{"type": "string", "description": "input / select 的值；press 时为按键（如 Enter）；download 时为保存目录"},
 							"file":          map[string]interface{}{"type": "string", "description": "upload 时的本地文件路径"},
-							"index":         map[string]interface{}{"type": "integer", "description": "tab_select / tab_close 的标签索引"},
+							"index":         map[string]interface{}{"type": "integer", "description": "tab_select / tab_close 的标签索引（关闭/切换后会重排）"},
+							"tab_id":        map[string]interface{}{"type": "string", "description": "tab_select / tab_close 的稳定标签 ID（如 t3，来自 tabs 列表；优先于 index）"},
 							"accept_dialog": map[string]interface{}{"type": "boolean", "description": "click 时遇到 confirm/alert 是否接受（默认取消，避免误删/误付款）"},
 						},
 						"required": []string{"action"},
@@ -214,10 +215,11 @@ var mcpTools = []mcpTool{
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"op":    map[string]interface{}{"type": "string", "enum": []string{"list", "open", "select", "close", "group"}},
-				"url":   map[string]interface{}{"type": "string", "description": "open 时的目标 URL"},
-				"index": map[string]interface{}{"type": "integer", "description": "select / close 时的标签索引"},
-				"group": map[string]interface{}{"type": "string", "description": "group 时的分组名称"},
+				"op":     map[string]interface{}{"type": "string", "enum": []string{"list", "open", "select", "close", "group"}},
+				"url":    map[string]interface{}{"type": "string", "description": "open 时的目标 URL（必填，不支持空白标签）"},
+				"index":  map[string]interface{}{"type": "integer", "description": "select / close 时的标签索引（关闭后会重排）"},
+				"tab_id": map[string]interface{}{"type": "string", "description": "select / close 时的稳定标签 ID（如 t3；优先于 index）"},
+				"group":  map[string]interface{}{"type": "string", "description": "group 时的分组名称"},
 			},
 			"required": []string{"op"},
 		},
@@ -754,9 +756,9 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 				return outcomeErr(codeInvalidArgument, "缺少 url 参数")
 			}
 		case "select":
-			step = Step{Action: "tab_select", Index: intArg(args, "index")}
+			step = Step{Action: "tab_select", Index: intArg(args, "index"), TabID: strArg(args, "tab_id")}
 		case "close":
-			step = Step{Action: "tab_close", Index: intArg(args, "index")}
+			step = Step{Action: "tab_close", Index: intArg(args, "index"), TabID: strArg(args, "tab_id")}
 		case "group":
 			step = Step{Action: "tab_group", Value: strArg(args, "group")}
 			if step.Value == "" {

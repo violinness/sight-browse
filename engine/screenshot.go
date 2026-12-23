@@ -82,18 +82,29 @@ type ScreenshotResult struct {
 	Path     string `json:"path,omitempty"`
 }
 
-// CaptureScreenshot 对当前活动页面截图。与 Execute 共用 execMu，避免与任务执行并发冲突。
+// CaptureScreenshot 对会话绑定标签页截图（先切到该会话自己的标签，与快照同口径）。
+// 会话还没有页面且窗口正被其它会话占用时返回错误，避免截到别人的页面或空白页。
+// 与 Execute 共用 execMu，避免与任务执行并发冲突。
 func (e *Engine) CaptureScreenshot(sid string, opts ScreenshotOptions) (*ScreenshotResult, error) {
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
 	sess := e.session(sid)
 	// 有独立标签页能力时先切到该会话自己的标签，避免截到别的会话。
+	// 只用已存在的标签：会话标签已关闭时报错，不凭空新建 about:blank。
 	if sess.page != nil {
-		if std, ok := e.driver.(SessionTabDriver); ok {
+		if existing, ok := e.driver.(ExistingSessionTabDriver); ok {
+			if p, found := existing.ActivateExistingSessionTab(sid); found && p != nil {
+				sess.page = p
+			} else {
+				return nil, fmt.Errorf("会话 %s 的标签页已关闭，请先 navigate 重新打开页面", sid)
+			}
+		} else if std, ok := e.driver.(SessionTabDriver); ok {
 			if p, err := std.ActivateSessionTab(sid); err == nil && p != nil {
 				sess.page = p
 			}
 		}
+	} else if e.activeSession != "" && e.activeSession != sid {
+		return nil, fmt.Errorf("会话 %s 尚无页面（当前窗口属于会话 %s），请先 navigate 后再截图", sid, e.activeSession)
 	}
 	res, err := e.driver.Screenshot(sess.page, opts)
 	if err != nil {

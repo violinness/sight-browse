@@ -79,12 +79,22 @@ func (d *PwGoDriver) Tabs() ([]TabInfo, error) {
 	pages := d.context.Pages()
 	groups := loadTabGroups()
 	out := make([]TabInfo, 0, len(pages))
+	boundPage := d.page
+	if d.activeSession != "" && d.sessionTabs != nil {
+		if bp, ok := d.sessionTabs[d.activeSession]; ok && bp != nil && !bp.IsClosed() {
+			boundPage = bp
+		}
+	}
 	for i, p := range pages {
+		if p == nil || p.IsClosed() {
+			continue
+		}
 		title, _ := p.Title()
 		u := p.URL()
 		out = append(out, TabInfo{
-			Index: i, URL: u, Title: title,
+			Index: i, ID: d.tabIDLocked(p), URL: u, Title: title,
 			Active: d.page != nil && p == d.page,
+			Bound:  boundPage != nil && p == boundPage,
 			Group:  groupForURL(groups, u),
 		})
 	}
@@ -152,6 +162,10 @@ func (d *PwGoDriver) NewTab(url string) (*Page, error) {
 	if err := d.EnsureStarted(); err != nil {
 		return nil, err
 	}
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return nil, fmt.Errorf("tab_open 需要 url（不支持创建空白标签页）")
+	}
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -160,13 +174,12 @@ func (d *PwGoDriver) NewTab(url string) (*Page, error) {
 		return nil, err
 	}
 	d.installDialogHandler(p)
-	if url != "" && url != "about:blank" {
-		waitUntil := playwright.WaitUntilState("domcontentloaded")
-		if _, err := p.Goto(url, playwright.PageGotoOptions{WaitUntil: &waitUntil}); err != nil {
-			_ = p.Close()
-			return nil, err
-		}
+	waitUntil := playwright.WaitUntilState("domcontentloaded")
+	if _, err := p.Goto(url, playwright.PageGotoOptions{WaitUntil: &waitUntil}); err != nil {
+		_ = p.Close()
+		return nil, err
 	}
+	d.waitForDOMSettle(p, 100, 800)
 	d.usePage(p)
 	d.bindActivePageLocked(p)
 	return d.buildPageFrom(p)
@@ -202,18 +215,39 @@ func (d *PwGoDriver) CloseTab(index int) (*Page, error) {
 		return nil, fmt.Errorf("至少保留一个标签页")
 	}
 	if index < 0 || index >= len(pages) {
-		return nil, fmt.Errorf("标签索引越界: %d（共 %d 个标签）", index, len(pages))
+		return nil, fmt.Errorf("标签索引越界: %d（共 %d 个标签，关闭/切换后索引会重排，请先重新 tabs 或用稳定 id）", index, len(pages))
 	}
 	closing := pages[index]
 	wasActive := d.page != nil && closing == d.page
 	if err := closing.Close(); err != nil {
 		return nil, err
 	}
+	// 清理指向已关闭页面的会话绑定，避免后续切换/截图回到死标签。
+	for k, sp := range d.sessionTabs {
+		if sp == nil || sp.IsClosed() {
+			delete(d.sessionTabs, k)
+		}
+	}
 	remaining := d.context.Pages()
 	if wasActive || d.page == nil || d.page.IsClosed() {
 		if len(remaining) > 0 {
-			_ = remaining[0].BringToFront()
-			d.usePage(remaining[0])
+			next := remaining[0]
+			// 优先接管未被其它会话绑定的标签，避免两个会话共享同一页。
+			for _, rp := range remaining {
+				shared := false
+				for k, sp := range d.sessionTabs {
+					if k != d.activeSession && sp == rp {
+						shared = true
+						break
+					}
+				}
+				if !shared {
+					next = rp
+					break
+				}
+			}
+			_ = next.BringToFront()
+			d.usePage(next)
 		} else {
 			d.page = nil
 		}

@@ -10,7 +10,8 @@ type Step struct {
 	Value        string `json:"value,omitempty"`         // input / select 的值；press 的按键；tab_group 时为组名
 	Selector     string `json:"selector,omitempty"`      // 可选：精确选择器（语义定位失败时的兜底）
 	Timeout      int    `json:"timeout,omitempty"`       // 毫秒，wait 使用
-	Index        int    `json:"index,omitempty"`         // tab_select / tab_close 使用
+	Index        int    `json:"index,omitempty"`         // tab_select / tab_close 使用（易随关闭重排）
+	TabID        string `json:"tab_id,omitempty"`        // tab_select / tab_close 的稳定标签 ID（t1/t2…），优先于 Index
 	File         string `json:"file,omitempty"`          // upload 使用的本地文件路径
 	AcceptDialog bool   `json:"accept_dialog,omitempty"` // click 时遇到 confirm/alert 是否接受（默认取消）
 }
