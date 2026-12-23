@@ -27,3 +27,6 @@ __pycache__/
 # 系统文件
 .DS_Store
 Thumbs.db
+
+# 用户原始设计资源不提交
+*.miora
