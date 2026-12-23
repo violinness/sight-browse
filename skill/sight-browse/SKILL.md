@@ -223,6 +223,11 @@ The `text` field of `run` / `goal` / `navigate` contains Chinese labels from the
   `p` placeholder, `t` text, `v` value, `c` checked. Trailing empty fields are omitted
   (a 3-item tuple only has `i,r,n`); empty middle fields are `""`. Set
   `BF_SNAPSHOT_FORMAT=object` to get the older `{"i":...,"r":...}` object form instead.
+- Custom dropdowns (Ant Design Vue / Element Plus) are captured as `combobox` with the
+  form label as `n` and the current selection as `v`; click the combobox ref, then click
+  an `option` ref from the next snapshot (`c=true` marks the selected one).
+- Component-library toasts and validation messages (e.g. `已保存`, `请填写标题`) appear
+  as `alert` elements, so check them after submit actions instead of taking screenshots.
 - Delta results: text lines use `+ e12 [role] name` / `~ e5 [role] name` / `- e7 [role] name`;
   `structuredContent.data.delta` uses the same tuple legend in `added` / `changed` /
   `removed` arrays plus `summary`, `unchanged`, `total`.

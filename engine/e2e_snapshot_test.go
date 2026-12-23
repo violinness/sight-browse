@@ -260,3 +260,63 @@ func TestRealBrowserWideTableAndNewSessionGuard(t *testing.T) {
 		t.Fatalf("新会话直接 click 不应新建 about:blank 标签: before=%d after=%d %+v", len(before), len(after), after)
 	}
 }
+
+// TestRealBrowserAntDesignControls 回归：Ant Design Vue 的 Select 输入框是 opacity:0 的，
+// 快照应把可见的外层 select 容器识别为 combobox（带标签名/当前值），下拉选项作为 option（选中态 c=true），
+// 全局 message 提示（如「请填写标题」）作为 alert 文本可见。
+func TestRealBrowserAntDesignControls(t *testing.T) {
+	requireE2E(t)
+	t.Setenv("BF_CONFIG_DIR", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>antd</title></head><body>
+<div class="ant-form-item">
+  <div class="ant-form-item-label"><label>标题</label></div>
+  <div class="ant-input-affix-wrapper"><input class="ant-input" value="临时标题"></div>
+</div>
+<div class="ant-form-item">
+  <div class="ant-form-item-label"><label>类型</label></div>
+  <div class="ant-select ant-select-single">
+    <div class="ant-select-selector">
+      <span class="ant-select-selection-search"><input type="search" role="combobox" readonly style="opacity:0"></span>
+      <span class="ant-select-selection-item">弹窗</span>
+    </div>
+  </div>
+</div>
+<div class="ant-select-dropdown">
+  <div class="ant-select-item ant-select-item-option" title="启用" aria-selected="false">启用</div>
+  <div class="ant-select-item ant-select-item-option ant-select-item-option-selected" title="停用" aria-selected="true">停用</div>
+</div>
+<div class="ant-message"><div class="ant-message-notice"><div class="ant-message-notice-content">请填写标题</div></div></div>
+</body></html>`)
+	}))
+	defer srv.Close()
+	oldTrust := globalTrust
+	globalTrust = &TrustStore{config: defaultTrustConfig(), client: &http.Client{Timeout: 3 * time.Second}}
+	defer func() { globalTrust = oldTrust }()
+
+	d := &PwGoDriver{}
+	defer d.Close()
+	if err := d.EnsureStarted(); err != nil {
+		t.Skipf("无法启动浏览器: %v", err)
+	}
+	eng := NewEngine(d)
+	res := eng.Execute(Task{Name: "nav", SessionID: "antd",
+		Steps: []Step{{Action: "navigate", URL: srv.URL + "/antd"}}, Options: DefaultOptions()})
+	if !res.Success {
+		t.Fatalf("navigate 失败: %s", res.Error)
+	}
+	jsonStr := res.Final.CompactJSON
+	if !strings.Contains(jsonStr, `"combobox","类型"`) || !strings.Contains(jsonStr, `"弹窗"`) {
+		t.Fatalf("AntD Select 应识别为带标签与当前值的 combobox: %s", jsonStr)
+	}
+	if !strings.Contains(jsonStr, `"textbox","标题"`) || !strings.Contains(jsonStr, `"临时标题"`) {
+		t.Fatalf("AntD 表单输入框应带 Form.Item 标签名与当前值: %s", jsonStr)
+	}
+	if !strings.Contains(jsonStr, `"option"`) || !strings.Contains(jsonStr, `"启用"`) || !strings.Contains(jsonStr, `"停用"`) {
+		t.Fatalf("下拉选项应作为 option 出现在快照: %s", jsonStr)
+	}
+	if !strings.Contains(jsonStr, `"alert"`) || !strings.Contains(jsonStr, `"请填写标题"`) {
+		t.Fatalf("message 提示文本应出现在快照: %s", jsonStr)
+	}
+}

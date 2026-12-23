@@ -24,6 +24,17 @@ const snapshotJS = `(prefix) => {
   const txt = (el) => clean(el.innerText != null ? el.innerText : el.textContent, 80);
   const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider']);
   const implicitRole = (el) => {
+    const cls = el.classList || null;
+    if (cls) {
+      // 自定义下拉（Ant Design Vue / Element Plus）：真正可交互的 input[role=combobox] 是 opacity:0 的，
+      // 会被可见性过滤掉；改为把可见的外层 select 容器当作 combobox，点击 ref 即可展开。
+      if (cls.contains('ant-select') || cls.contains('el-select')) return 'combobox';
+      if (cls.contains('ant-select-item-option') || cls.contains('el-select-dropdown__item')) return 'option';
+      // 组件库的全局提示/校验信息通常在无 role 的 div 里，补成 alert 让快照能看到文字。
+      if (cls.contains('ant-message-notice-content') || cls.contains('ant-notification-notice') ||
+          cls.contains('el-message') || cls.contains('el-notification') ||
+          cls.contains('ant-form-item-explain-error')) return 'alert';
+    }
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (tag === 'a') return el.hasAttribute('href') ? 'link' : '';
@@ -149,6 +160,7 @@ const snapshotJS = `(prefix) => {
           ref = prefix + 'e' + (++window.__sbRefSeq);
           el.setAttribute(REF, ref);
         }
+        const isCustomSelect = !!(el.classList && (el.classList.contains('ant-select') || el.classList.contains('el-select')));
         const rec = {
           r: ref, ro: role, tag: el.tagName.toLowerCase(), n: nameOf(el, role),
           ph: clean(el.getAttribute('placeholder'), 60),
@@ -156,7 +168,32 @@ const snapshotJS = `(prefix) => {
           href: clean(el.getAttribute('href'), 120),
           dis: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
         };
-        if (VALUE_ROLES.has(role) && typeof el.value === 'string' && el.value) rec.v = clean(el.value, 60);
+        const formLabel = () => {
+          const fi = el.closest('.ant-form-item, .el-form-item');
+          if (!fi) return '';
+          const labEl = fi.querySelector('.ant-form-item-label, .el-form-item__label');
+          return labEl ? clean(labEl.innerText || labEl.textContent, 60) : '';
+        };
+        if (!isCustomSelect && /^(textbox|searchbox|combobox|spinbutton|slider|switch|checkbox|radio)$/.test(role)) {
+          const fl = formLabel();
+          if (fl) rec.n = fl;
+        }
+        if (isCustomSelect) {
+          const label = formLabel();
+          const phEl = el.querySelector('.ant-select-selection-placeholder');
+          const selEl = el.querySelector('.ant-select-selection-item');
+          const selTxt = clean(selEl ? (selEl.innerText || selEl.textContent) : '', 80);
+          const phTxt = clean(phEl ? (phEl.innerText || phEl.textContent) : '', 60);
+          rec.n = label || selTxt || phTxt || rec.n;
+          if (phTxt) rec.ph = phTxt;
+          if (selTxt) rec.v = selTxt;
+          if (el.classList.contains('ant-select-disabled') || el.classList.contains('is-disabled')) rec.dis = true;
+        }
+        if (role === 'option') {
+          rec.n = clean(el.getAttribute('title') || el.innerText || el.textContent, 80);
+          if (el.getAttribute('aria-selected') === 'true' || el.classList.contains('ant-select-item-option-selected')) rec.ck = true;
+        }
+        if (VALUE_ROLES.has(role) && typeof el.value === 'string' && el.value && !isCustomSelect) rec.v = clean(el.value, 60);
         if (role === 'checkbox' || role === 'radio' || role === 'switch') rec.ck = !!el.checked;
         if (rec.tag === 'select') {
           const os = Array.from(el.options || []).map((o) => (o.value || o.text || '').trim())

@@ -882,7 +882,19 @@ func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	// 也避免手动 change 与 blur 原生 change 双触发。
 	_, _ = loc.Evaluate(`el => {
 		el.dispatchEvent(new Event('change', {bubbles: true}));
+		// 普通输入框/数字框：补一次 blur，触发组件库（如 antd InputNumber）在失焦时提交模型；
+		// 搜索框/自动补全/展开中的 combobox 保持焦点，避免下拉候选被关掉。
+		const role = (el.getAttribute('role') || '').toLowerCase();
+		const auto = (el.getAttribute('aria-autocomplete') || '') !== '' ||
+			el.getAttribute('aria-expanded') === 'true' || el.getAttribute('aria-haspopup') === 'listbox';
+		if (!auto && role !== 'combobox' && role !== 'searchbox' && !(el.tagName === 'INPUT' && el.type === 'search')) {
+			try { el.blur(); } catch (e) {}
+		}
 	}`, nil)
+	// 受控表单（Vue/antd）在 input/change 后可能异步回写模型并重渲染，
+	// 等重渲染落定并等 DOM 静默再返回，避免本次任务快照读到的还是旧值。
+	d.page.WaitForTimeout(150)
+	d.waitForDOMSettle(d.page, 80, 700)
 	node.Text = value
 	return nil
 }
