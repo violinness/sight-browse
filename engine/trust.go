@@ -31,24 +31,15 @@ type DomainGrant struct {
 	GrantedAt string `json:"granted_at"` // RFC3339
 }
 
-// ApprovedAction 记录用户对某域名某类敏感操作的长期批准。
-type ApprovedAction struct {
-	Domain  string `json:"domain"`
-	Keyword string `json:"keyword"`
-}
-
 // TrustConfig 持久化在 ~/.sight-browse/trust.json。
 type TrustConfig struct {
-	Version            int                    `json:"version"`
-	UserAgent          string                 `json:"user_agent,omitempty"` // 留空 = 真实 Chromium UA + 诚实产品标识
-	MinStepIntervalMS  int                    `json:"min_step_interval_ms"`
-	MaxStepsPerTask    int                    `json:"max_steps_per_task"`
-	Allow              map[string]DomainGrant `json:"allow"`
-	Deny               []string               `json:"deny,omitempty"`
-	SkipRobots         map[string]bool        `json:"skip_robots,omitempty"` // 仅限自有系统显式开启
-	ApprovalDisabled   bool                   `json:"approval_disabled,omitempty"`
-	ApprovalTimeoutSec int                    `json:"approval_timeout_sec,omitempty"`
-	ApprovedActions    []ApprovedAction       `json:"approved_actions,omitempty"`
+	Version           int                    `json:"version"`
+	UserAgent         string                 `json:"user_agent,omitempty"` // 留空 = 真实 Chromium UA + 诚实产品标识
+	MinStepIntervalMS int                    `json:"min_step_interval_ms"`
+	MaxStepsPerTask   int                    `json:"max_steps_per_task"`
+	Allow             map[string]DomainGrant `json:"allow"`
+	Deny              []string               `json:"deny,omitempty"`
+	SkipRobots        map[string]bool        `json:"skip_robots,omitempty"` // 仅限自有系统显式开启
 }
 
 // TrustStore 是运行时的信任策略实例。
@@ -91,12 +82,11 @@ func trustFile() (string, error) {
 
 func defaultTrustConfig() TrustConfig {
 	return TrustConfig{
-		Version:            1,
-		MinStepIntervalMS:  defaultPace,
-		MaxStepsPerTask:    60,
-		Allow:              map[string]DomainGrant{},
-		SkipRobots:         map[string]bool{},
-		ApprovalTimeoutSec: 120,
+		Version:           1,
+		MinStepIntervalMS: defaultPace,
+		MaxStepsPerTask:   60,
+		Allow:             map[string]DomainGrant{},
+		SkipRobots:        map[string]bool{},
 	}
 }
 
@@ -123,9 +113,6 @@ func LoadTrust() (*TrustStore, error) {
 	}
 	if cfg.MaxStepsPerTask <= 0 {
 		cfg.MaxStepsPerTask = 60
-	}
-	if cfg.ApprovalTimeoutSec <= 0 {
-		cfg.ApprovalTimeoutSec = 120
 	}
 	return &TrustStore{
 		config:    cfg,
@@ -187,9 +174,6 @@ func (t *TrustStore) reloadConfigLocked() bool {
 	}
 	if cfg.MaxStepsPerTask <= 0 {
 		cfg.MaxStepsPerTask = 60
-	}
-	if cfg.ApprovalTimeoutSec <= 0 {
-		cfg.ApprovalTimeoutSec = 120
 	}
 	t.config = cfg
 	if st, statErr := os.Stat(p); statErr == nil {
@@ -727,77 +711,4 @@ func (t *TrustStore) Summary() TrustSummary {
 		DeniedDomains:     t.config.Deny,
 		Note:              "不提供反检测、指纹伪造或验证码绕过；本地与演示域名默认允许",
 	}
-}
-
-// ApprovalAllows 检查该域名该敏感操作是否已获长期批准。
-func (t *TrustStore) ApprovalAllows(domain, keyword string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.config.ApprovalDisabled {
-		return true
-	}
-	for _, a := range t.config.ApprovedActions {
-		if a.Domain == domain && a.Keyword == keyword {
-			return true
-		}
-	}
-	return false
-}
-
-// AddApprovedAction 记录「本站点始终允许」的决策。
-func (t *TrustStore) AddApprovedAction(domain, keyword string) error {
-	t.mu.Lock()
-	for _, a := range t.config.ApprovedActions {
-		if a.Domain == domain && a.Keyword == keyword {
-			t.mu.Unlock()
-			return nil
-		}
-	}
-	t.config.ApprovedActions = append(t.config.ApprovedActions, ApprovedAction{Domain: domain, Keyword: keyword})
-	t.mu.Unlock()
-	return t.Save()
-}
-
-// ApprovedActions 返回已长期批准的「域名 + 敏感类型」列表（副本）。
-func (t *TrustStore) ApprovedActions() []ApprovedAction {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	out := make([]ApprovedAction, len(t.config.ApprovedActions))
-	copy(out, t.config.ApprovedActions)
-	return out
-}
-
-// RevokeApprovedAction 撤销长期批准：keyword 为空时撤销该域名的全部批准。返回撤销条数。
-func (t *TrustStore) RevokeApprovedAction(domain, keyword string) (int, error) {
-	domain = normalizeDomain(domain)
-	if domain == "" || strings.ContainsAny(domain, "/ \t\r\n") {
-		return 0, fmt.Errorf("无效域名: %q", domain)
-	}
-	keyword = strings.ToLower(strings.TrimSpace(keyword))
-	t.mu.Lock()
-	kept := t.config.ApprovedActions[:0]
-	removed := 0
-	for _, a := range t.config.ApprovedActions {
-		if normalizeDomain(a.Domain) == domain && (keyword == "" || strings.ToLower(a.Keyword) == keyword) {
-			removed++
-			continue
-		}
-		kept = append(kept, a)
-	}
-	t.config.ApprovedActions = kept
-	t.mu.Unlock()
-	if removed == 0 {
-		return 0, nil
-	}
-	return removed, t.Save()
-}
-
-func (t *TrustStore) ApprovalTimeout() time.Duration {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	sec := t.config.ApprovalTimeoutSec
-	if sec <= 0 {
-		sec = 120
-	}
-	return time.Duration(sec) * time.Second
 }

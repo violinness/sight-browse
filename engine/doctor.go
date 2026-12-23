@@ -117,9 +117,6 @@ func collectDoctorChecks() []doctorCheck {
 				add("信任配置", "fail", "trust.json 无法解析", "修复或删除 "+p)
 			} else {
 				add("信任配置", "ok", fmt.Sprintf("已授权 %d 个域名，拒绝 %d 个", len(cfg.Allow), len(cfg.Deny)), "")
-				if cfg.ApprovalDisabled {
-					add("敏感操作审批", "warn", "已被关闭（approval_disabled）", "删除 trust.json 中的 approval_disabled 以恢复人工确认")
-				}
 			}
 		} else {
 			add("信任配置", "ok", "尚未创建（首次授权时生成）", "")

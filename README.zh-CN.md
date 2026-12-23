@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.9">★ 公开版本 v1.4.9 · 2026.12.23 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.10">★ 公开版本 v1.4.10 · 2026.12.23 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
@@ -41,20 +41,20 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.9
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.10
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.4.9-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.9-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
-| **一份 Skill** | `dist/sight-browse-1.4.9-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
+| **安装包**（选一个） | `dist/sight-browse-1.4.10-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.10-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
+| **一份 Skill** | `dist/sight-browse-1.4.10-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
 
 1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。全平台默认使用品牌化 Chromium（窗口/Dock/任务栏显示 Sight Browse 项目图标，启动页为 Bing，国内外均可访问）。缺少浏览器运行时会在首次启动自动下载（官方源失败自动切镜像），也可用 `BF_BROWSER=edge` / `BF_BROWSER=chromium` 强制指定。
-2. 把 `sight-browse-1.4.9-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
+2. 把 `sight-browse-1.4.10-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
 3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整浏览器窗口（带项目图标的 Sight Browse 窗口，启动页 Bing）：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
 > 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。
@@ -162,7 +162,7 @@ curl -X POST http://127.0.0.1:18764/api/goal \
 | 增量更新 | 页面结构无变化时不重复返回整棵树 |
 | 失败恢复 | 自动重试 + 换定位策略 + 断点式返回错误 |
 | 登录态复用 | `sight-browse login <url> <profile>` 手动登录一次，之后 `BF_PROFILE=<profile>` 自动带登录态 |
-| 信任与合规 | 诚实 UA、逐站授权、robots.txt 预检、动作限速、风控挑战即停、敏感操作人工审批 |
+| 信任与合规 | 诚实 UA、逐站授权、robots.txt 预检、动作限速、风控挑战即停 |
 | 多标签页 | 列表/新建/切换/关闭/逻辑分组，一次跨页读取汇总（对标 `@chrome`） |
 | 文件传输 | 点击触发下载到本地，或把本地文件上传到页面输入框 |
 
@@ -184,10 +184,6 @@ sight-browse login <url> [p]   有头登录并保存登录态
 sight-browse allow <域名>...    逐站授权（未授权域名默认拒绝）
 sight-browse deny <域名>...     明确拒绝某域名
 sight-browse unallow <域名>...  撤销授权/拒绝
-sight-browse approve [once|always]  批准待确认的敏感操作
-sight-browse reject            拒绝待确认的敏感操作
-sight-browse approvals         查看已长期批准的敏感操作
-sight-browse unapprove <域名> [敏感类型]  撤销长期批准
 sight-browse trust             查看信任与合规策略
 sight-browse goal "<目标>"      一句话目标，自动翻译执行
 sight-browse serve             REST API（默认 18764）
@@ -200,7 +196,7 @@ sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
 
-**不内置面板与演示站** —— 默认窗口启动页为 Bing（国内外均可访问，不是自写页面），可用 `sight-browse start <url>` 自定义。窗口内只保留敏感操作所需的审批页与未授权域名的授权页。
+**不内置面板与演示站** —— 默认窗口启动页为 Bing（国内外均可访问，不是自写页面），可用 `sight-browse start <url>` 自定义。窗口内只保留未授权域名的授权页。
 
 **默认安全**。REST 只监听 `127.0.0.1`，每个 `/api` 请求都需随机本地令牌，禁用跨源通配符 CORS；任意 JS 执行默认关闭，需显式开启。导航在请求层前置校验（覆盖重定向、链接点击、新标签），而非只查起始 URL。所有响应都会脱敏凭据且绝不落盘。
 
@@ -225,7 +221,7 @@ sight-browse/
 ├── packaging/                  三端原生安装包打包脚本与图标
 ├── skill/sight-browse/         通用 Agent Skill（SKILL.md + 桥接脚本）
 ├── dist/                       安装包 + 独立 Skill 包 + 四平台二进制
-├── web/                        审批页 / 域名授权页资源（serve 模式）
+├── web/                        域名授权页资源（serve 模式）
 ├── LICENSE / CONTRIBUTING.md  许可与使用规则
 └── DISTRIBUTION.md             面向使用者的完整文档
 ```

@@ -101,7 +101,7 @@ func (d *PwGoDriver) Tabs() ([]TabInfo, error) {
 	return out, nil
 }
 
-// PromptTabDriver 为审批/授权提示页提供辅助标签页：打开/关闭不改变 Agent 的活动页、
+// PromptTabDriver 为域名授权提示页提供辅助标签页：打开/关闭不改变 Agent 的活动页、
 // 不切换会话绑定、不改变导航守卫作用域（提示页只是给用户看的临时页）。
 type PromptTabDriver interface {
 	OpenPromptTab(url string) error

@@ -292,9 +292,6 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		sr.Elapsed = time.Since(stepStart).Milliseconds()
 		trace = append(trace, sr)
 		if err != nil {
-			if strings.Contains(err.Error(), "审批") || strings.Contains(err.Error(), "敏感操作") {
-				trustReport = &TrustReport{Status: "approval_denied", Message: err.Error()}
-			}
 			break // 失败即返回，让 AI 决定下一步（断点语义）
 		}
 		if canceled || ctx.Err() != nil {
@@ -469,7 +466,7 @@ func takeBlockedNavigation(driver PageDriver) string {
 	return ""
 }
 
-// runStep 执行单个步骤。ctx 供审批/授权等待响应取消；askConsent 用于按需询问域名授权。
+// runStep 执行单个步骤。ctx 供域名授权等待响应取消；askConsent 用于按需询问域名授权。
 func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult, smart bool, askConsent func(domain, reason string) bool) error {
 	switch s.Action {
 	case "navigate":
@@ -503,21 +500,6 @@ func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **
 				sr.Detail = fmt.Sprintf("已在 [%s] 输入 %q", info.Matched, s.Value)
 			}
 		} else {
-			// 敏感操作人工审批闸门：提交/付款/发消息/删除前必须等人确认。
-			domain := ""
-			if u, parseErr := url.Parse((*page).URL); parseErr == nil {
-				domain = normalizeDomain(u.Host)
-			}
-			label := s.Target
-			if info != nil && info.Matched != "" {
-				label = info.Matched
-			}
-			if kw := SensitiveKeyword(s.Target + " " + label); kw != "" {
-				if err := waitForApproval(ctx, domain,
-					fmt.Sprintf("点击 [%s]（%s）", label, (*page).URL), kw, sr.Index); err != nil {
-					return err
-				}
-			}
 			// 对话框策略：默认取消（最安全），步骤可显式要求接受。
 			if setter, ok := driver.(interface{ SetDialogPolicy(bool) }); ok {
 				setter.SetDialogPolicy(s.AcceptDialog)

@@ -145,7 +145,7 @@ func TestResolveConsentStaleID(t *testing.T) {
 	}
 }
 
-// TestAskDomainConsentContextCancel：任务取消时授权等待立即结束，不空等审批超时。
+// TestAskDomainConsentContextCancel：任务取消时授权等待立即结束，不空等授权超时。
 func TestAskDomainConsentContextCancel(t *testing.T) {
 	const domain = "consent-cancel.example"
 	globalTrust.SetGrant(domain, "remove")

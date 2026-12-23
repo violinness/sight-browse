@@ -192,7 +192,7 @@ def rest_task(task):
         SERVE_URL + "/api/task",
         data=json.dumps(task, ensure_ascii=False).encode("utf-8"),
         headers=dict({"Content-Type": "application/json"}, **auth_headers()), method="POST")
-    # 浏览器任务可能跑很久（页面加载、人工审批），超时给足 30 分钟。
+    # 浏览器任务可能跑很久（页面加载、域名授权），超时给足 30 分钟。
     with urllib.request.urlopen(req, timeout=1800) as r:
         return json.loads(r.read().decode("utf-8"))
 

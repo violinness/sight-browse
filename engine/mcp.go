@@ -312,7 +312,7 @@ var mcpResources = []map[string]interface{}{
 	{
 		"uri":         "sight-browse://skill/SKILL.md",
 		"name":        "Sight Browse Skill",
-		"description": "sight-browse 完整使用说明：工具、动作、逐站授权、审批与任务队列语义",
+		"description": "sight-browse 完整使用说明：工具、动作、逐站授权与任务队列语义",
 		"mimeType":    "text/markdown",
 	},
 }
@@ -1025,8 +1025,6 @@ func taskErrorCode(res TaskResult) string {
 			return codeRobotsDisallowed
 		case "session_isolation":
 			return codeSessionIsolation
-		case "approval_denied":
-			return "APPROVAL_DENIED"
 		case "step_limit":
 			return "STEP_LIMIT"
 		case "challenge_detected":

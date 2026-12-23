@@ -65,8 +65,8 @@ func TestWithAuthRequiresToken(t *testing.T) {
 		t.Fatalf("正确令牌应通过, got %d", w.Code)
 	}
 
-	// 静态页不需要令牌
-	r = httptest.NewRequest(http.MethodGet, "/approval.html", nil)
+	// 静态授权页不需要令牌
+	r = httptest.NewRequest(http.MethodGet, "/consent.html", nil)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusNoContent {
@@ -79,8 +79,8 @@ func TestQuickCheckBlocksUnauthorizedNavigation(t *testing.T) {
 	if tr.QuickCheck("https://not-allowed.example.com/x").Allowed {
 		t.Fatal("未授权域名应被导航守卫拦截")
 	}
-	if !tr.QuickCheck("http://localhost:18764/approval.html").Allowed {
-		t.Fatal("本地审批页应放行")
+	if !tr.QuickCheck("http://localhost:18764/consent.html").Allowed {
+		t.Fatal("本地授权页应放行")
 	}
 	if !tr.QuickCheck("about:blank").Allowed {
 		t.Fatal("内部导航应放行")

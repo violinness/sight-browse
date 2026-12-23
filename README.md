@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.9">★ Public Release v1.4.9 · 2026.12.23 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.10">★ Public Release v1.4.10 · 2026.12.23 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
@@ -28,7 +28,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 - **One installer + one Skill.** Install the desktop app, hand the Skill to any Agent, and it can drive the same visible window you use manually.
 - **Works with every Agent.** MCP, Skill script, CLI and REST all talk to the same engine — not locked to one vendor's browser extension.
 - **Token-efficient by design.** Goal-level compilation, compact DOM, incremental updates, playbook memory and cross-tab aggregation cut round trips from N to 1.
-- **Trust-first.** Honest UA, per-site consent, `robots.txt` pre-check, pacing, challenge stop and human approval for sensitive actions.
+- **Trust-first.** Honest UA, per-site consent, `robots.txt` pre-check, pacing and challenge stop.
 
 > ## Before you use: [LICENSE](./LICENSE) · [CONTRIBUTING](./CONTRIBUTING.md)
 >
@@ -51,17 +51,17 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.4.9-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.4.9-setup.exe` (Windows) | Installs the app, CLI and MCP registration; all platforms default to branded Chromium with the project icon and a Bing start page |
-| **One Skill** | `sight-browse-1.4.9-skill.zip` | Unzip and give to your Agent so it can call the local browser |
+| **Installer** (pick one) | `sight-browse-1.4.10-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.4.10-setup.exe` (Windows) | Installs the app, CLI and MCP registration; all platforms default to branded Chromium with the project icon and a Bing start page |
+| **One Skill** | `sight-browse-1.4.10-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
 1. Install the package (macOS: run `.pkg` for an automatic install to `/Applications` + `/usr/local/bin`; Windows: run `.exe`). All platforms default to branded Chromium (Dock/taskbar show the Sight Browse project icon; start page is Bing, reachable in China and abroad). Missing browser runtimes are downloaded on first launch (with automatic mirror fallback); force a specific engine with `BF_BROWSER=edge` or `BF_BROWSER=chromium`.
-2. Give `sight-browse-1.4.9-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
+2. Give `sight-browse-1.4.10-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
 3. Double-click **Sight Browse** to open a normal Sight Browse window with the project icon and Bing start page with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 
 > macOS ad-hoc builds are not notarized: if prompted "developer cannot be verified", right-click → **Open**.
 > You can also export the exact bundled Skill anytime with `sight-browse skill [directory]`.
 
-**Linux:** grab `sight-browse-1.4.9-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
+**Linux:** grab `sight-browse-1.4.10-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
 
 ---
 
@@ -69,7 +69,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 ### A. Skill (simplest)
 
-Install `sight-browse-1.4.9-skill.zip` into the Agent's skills directory, then:
+Install `sight-browse-1.4.10-skill.zip` into the Agent's skills directory, then:
 
 ```bash
 python3 scripts/sight.py goal "Search for MacBook and list prices"
@@ -163,7 +163,7 @@ Supported intents: search, search + extract prices, search + open detail, login,
 | Incremental updates | Suppresses full DOM re-send when page structure is unchanged |
 | Failure recovery | Retry, locator fallback, checkpoint-style error return |
 | Login reuse | `sight-browse login <url> <profile>`, then `BF_PROFILE=<profile>` |
-| Trust & compliance | Honest UA, per-site consent, `robots.txt` pre-check, pacing, challenge stop, human approval for sensitive actions |
+| Trust & compliance | Honest UA, per-site consent, `robots.txt` pre-check, pacing, challenge stop |
 | Multi-tab | List/open/select/close/group tabs and aggregate all tabs in one low-token call |
 | File transfer | Click-triggered downloads and local file uploads |
 | Credential safety | Passwords never persisted to playbooks; redacted from traces and results |
@@ -186,10 +186,6 @@ sight-browse login <url> [p]    Headed login and save profile
 sight-browse allow <domain>...  Grant per-site consent
 sight-browse deny <domain>...   Explicitly deny a domain
 sight-browse unallow <domain>... Revoke a grant / denial
-sight-browse approve [once|always] Approve a pending sensitive action
-sight-browse reject             Reject a pending sensitive action
-sight-browse approvals          List long-term approved sensitive actions
-sight-browse unapprove <domain> [type] Revoke a long-term approval
 sight-browse trust              Show trust and compliance policy
 sight-browse goal "<goal>"      Compile and run a one-sentence goal
 sight-browse serve              REST API only (default 18764)
@@ -202,7 +198,7 @@ sight-browse mcp                MCP server (stdio)
 sight-browse version            Print version
 ```
 
-**No dashboard or demo site is bundled** — the default window starts at Bing (reachable in China and abroad, not a self-written page), configurable with `sight-browse start <url>`. Only the approval page and the domain-consent page remain.
+**No dashboard or demo site is bundled** — the default window starts at Bing (reachable in China and abroad, not a self-written page), configurable with `sight-browse start <url>`. Only the domain-consent page remains.
 
 **Security by default.** The REST server binds `127.0.0.1` only, requires a per-install random local token on every `/api` call, and disables wildcard CORS. Arbitrary-JS evaluation is off unless you explicitly opt in. Navigation is checked at the request layer (covers redirects, link clicks and new tabs), not just at the initial URL. Credentials are redacted from every response and never persisted.
 
@@ -218,7 +214,7 @@ sight-browse/
 │   ├── compiler.go             Goal → steps compiler + playbook memory
 │   ├── executor.go             Batch scheduling, locator, incremental DOM, recovery
 │   ├── browser_pwgo.go         Playwright Go Chromium driver
-│   ├── trust.go / approval.go  Per-site consent, robots, pacing, human approval
+│   ├── consent.go / trust.go   In-window consent, robots, pacing, challenge stop
 │   ├── secrets.go              Credential collection and redaction
 │   ├── install.go              Installer bootstrap + bundled Skill export
 │   ├── mcp.go / main.go        MCP server / CLI / REST
@@ -226,7 +222,7 @@ sight-browse/
 ├── packaging/                  Native installers, icons and CI resources
 ├── skill/sight-browse/         Universal Agent Skill (SKILL.md + bridge script)
 ├── dist/                       Installers, Skill bundle, four-platform binaries
-├── web/                        Approval and domain-consent page assets (serve mode)
+├── web/                        Domain-consent page assets (serve mode)
 ├── LICENSE / CONTRIBUTING.md   License and rules
 ├── SUPPORT.md / SUPPORT.zh-CN.md  Help and FAQ
 └── DISTRIBUTION.md             Full user guide (中文)

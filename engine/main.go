@@ -38,10 +38,6 @@ func usage() {
   sight-browse allow <域名>...    逐站授权（与 GPT 一致；未授权域名默认拒绝访问）
   sight-browse deny <域名>...     明确拒绝某域名
   sight-browse unallow <域名>...  撤销授权或拒绝
-  sight-browse approve [once|always]  批准待确认的敏感操作
-  sight-browse reject            拒绝待确认的敏感操作
-  sight-browse approvals         查看已长期批准的敏感操作
-  sight-browse unapprove <域名> [敏感类型]  撤销长期批准
   sight-browse trust             查看信任与合规策略、已授权域名
   sight-browse port [端口]        查看/设置常驻服务端口（默认 18764，避开 8080）
   sight-browse start [url]       查看/设置启动页（default 恢复默认）
@@ -105,14 +101,6 @@ func main() {
 		cmdGrant("deny")
 	case "unallow":
 		cmdGrant("remove")
-	case "approve":
-		cmdApprove()
-	case "reject":
-		cmdReject()
-	case "approvals":
-		cmdApprovals()
-	case "unapprove":
-		cmdUnapprove()
 	case "trust":
 		cmdTrust()
 	case "port":
@@ -222,12 +210,10 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/tool", handleTool)
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
-	mux.HandleFunc("/api/approval", handleApproval)
 	mux.HandleFunc("/api/consent", handleConsent)
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
 	mux.HandleFunc("/", handleStatic)
 
-	setupApprovalHooks(port, approvalScopeToken(token))
 	setupConsentHooks(port, consentScopeToken(token))
 
 	printUsageNotice()
@@ -576,31 +562,6 @@ func handleEvaluate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"ok": true, "value": val})
 }
 
-func handleApproval(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		req, err := ReadApproval()
-		if err != nil {
-			writeJSON(w, map[string]interface{}{"pending": false})
-			return
-		}
-		writeJSON(w, map[string]interface{}{"pending": req.Status == approvalPending, "request": req})
-	case http.MethodPost:
-		var body struct {
-			Decision string `json:"decision"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		req, err := ResolveApproval(body.Decision)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, map[string]interface{}{"ok": true, "request": req})
-	default:
-		http.Error(w, "GET/POST only", http.StatusMethodNotAllowed)
-	}
-}
-
 func handleConsent(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -623,7 +584,7 @@ func handleConsent(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// setupPromptTab 为审批/授权页提供统一的提示标签管理：
+// setupPromptTab 为域名授权页提供统一的提示标签管理：
 // onRequest 在可见窗口中打开提示页并报告是否成功，onDone 在决策后关闭提示页并恢复视图。
 // 提示页通过 PromptTabDriver 打开/关闭，不改变 Agent 活动页与会话标签绑定。
 func setupPromptTab(pageName, port, token string) (onRequest func() bool, onDone func()) {
@@ -661,12 +622,6 @@ func setupPromptTab(pageName, port, token string) (onRequest func() bool, onDone
 		_ = pd.ClosePromptTab(pageName)
 	}
 	return onRequest, onDone
-}
-
-// setupApprovalHooks 在可见窗口中弹出审批页，用户决策后自动收起并回到原标签。
-func setupApprovalHooks(port, token string) {
-	onRequest, onDone := setupPromptTab("approval.html", port, token)
-	SetApprovalHooks(func(ApprovalRequest) { onRequest() }, onDone)
 }
 
 // setupConsentHooks 在可见窗口中弹出域名授权页，用户决策后自动收起并回到原标签。
@@ -710,49 +665,11 @@ func cmdTrust() {
 	fmt.Println(string(b))
 }
 
-// cmdApprovals 列出长期批准的敏感操作（审批页选择「始终允许」后记录）。
-func cmdApprovals() {
-	actions := globalTrust.ApprovedActions()
-	if len(actions) == 0 {
-		fmt.Println("当前没有长期批准的敏感操作。")
-		fmt.Println("任务中在审批页选择「始终允许」后会记录在这里；可用 sight-browse unapprove 撤销。")
-		return
-	}
-	fmt.Printf("已长期批准的敏感操作（%d 项）:\n", len(actions))
-	for _, a := range actions {
-		fmt.Printf("  %-30s %s\n", a.Domain, a.Keyword)
-	}
-	fmt.Println("\n撤销: sight-browse unapprove <域名> [敏感类型]（省略敏感类型则撤销该域名全部）")
-}
-
-// cmdUnapprove 撤销长期批准：sight-browse unapprove <域名> [敏感类型]。
-func cmdUnapprove() {
-	if len(os.Args) < 3 {
-		fmt.Println("用法: sight-browse unapprove <域名> [敏感类型]")
-		os.Exit(1)
-	}
-	domain := os.Args[2]
-	keyword := ""
-	if len(os.Args) >= 4 {
-		keyword = os.Args[3]
-	}
-	n, err := globalTrust.RevokeApprovedAction(domain, keyword)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "错误:", err)
-		os.Exit(1)
-	}
-	if n == 0 {
-		fmt.Printf("没有找到 %s 的长期批准（sight-browse approvals 查看全部）\n", domain)
-		return
-	}
-	fmt.Printf("✓ 已撤销 %d 项长期批准: %s\n", n, domain)
-}
-
-// handleStatic 只服务内置审批页所需的白名单静态资源，
+// handleStatic 只服务内置域名授权页所需的白名单静态资源，
 // 不再提供起始页/演示页/面板，也避免从当前目录向上读取任意文件。
 func handleStatic(w http.ResponseWriter, r *http.Request) {
 	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-	if clean != "approval.html" && clean != "consent.html" && clean != "style.css" && clean != "logo.png" {
+	if clean != "consent.html" && clean != "style.css" && clean != "logo.png" {
 		http.NotFound(w, r)
 		return
 	}

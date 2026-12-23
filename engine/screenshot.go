@@ -269,7 +269,7 @@ func parseBoolValue(v string) bool {
 }
 
 // handleScreenshot：GET/POST /api/screenshot，返回 JSON（含 base64 图片与尺寸）。
-// 需要主令牌（withAuth 保护），审批页 scoped token 无权调用。
+// 需要主令牌（withAuth 保护），授权页 scoped token 无权调用。
 func handleScreenshot(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	get := func(k string) string { return q.Get(k) }

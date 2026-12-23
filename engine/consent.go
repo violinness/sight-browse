@@ -9,13 +9,14 @@ import (
 
 // 窗口内域名授权：Agent 需要访问未授权域名时，不再只返回一条「去终端执行 allow」的错误，
 // 而是在可见窗口中弹出授权页，用户点「仅本次允许 / 始终允许 / 拒绝」即可继续或中断任务。
-// 与敏感操作审批共用同一套本地 HTTP + 作用域令牌机制（见 auth.go / main.go）。
+// 使用本地 HTTP + 作用域令牌机制（见 auth.go / main.go）。
 
 const (
 	consentStatusPending  = "pending"
 	consentApprovedOnce   = "approved_once"
 	consentApprovedAlways = "approved_always"
 	consentRejected       = "rejected"
+	consentTimeout        = 120 * time.Second
 )
 
 // ConsentRequest 是一次域名授权请求，同时通过 /api/consent 暴露给授权页。
@@ -89,7 +90,7 @@ func ResolveConsent(id, decision string) (ConsentRequest, error) {
 // AskDomainConsent 在 Agent 访问未授权域名时弹出窗口内授权页并等待用户决定。
 // 返回用户选择的授权结果（consentApprovedOnce / consentApprovedAlways），
 // 拒绝、超时、任务取消或没有可用界面时返回空串（不可继续访问）。
-// ctx 取消时立即返回（不再空等审批超时）。
+// ctx 取消时立即返回（不再空等授权超时）。
 // 「仅本次允许」只记录在内存，由执行器在当前任务结束时清理（见 RemoveOnce）。
 func AskDomainConsent(ctx context.Context, domain, reason string) string {
 	if ctx == nil {
@@ -137,7 +138,7 @@ func AskDomainConsent(ctx context.Context, domain, reason string) string {
 		}
 	}()
 
-	deadline := time.Now().Add(globalTrust.ApprovalTimeout())
+	deadline := time.Now().Add(consentTimeout)
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	for {

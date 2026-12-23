@@ -190,24 +190,6 @@ trusting it, and fix tab state first if they are blank.
 - MCP: `browse_screenshot` (optional `full_page`, `selector`, `format`, `quality`, `path`)
 - CLI: `sight-browse agent screenshot [path] [--full] [--selector CSS]` (prints path and dimensions)
 
-## Sensitive-action approval
-
-Clicking sensitive buttons (submit order / pay / buy now / send message / delete /
-submit / checkout) **pauses automatically** and shows an approval page in the visible
-browser window. The user can decide there or via:
-
-```bash
-sight-browse approve [once|always]
-sight-browse reject
-```
-
-- The Agent call blocks until the user decides or the timeout expires (default 120 s,
-  then rejected).
-- Relay the approval request to the user; **never approve on the user's behalf or try
-  to bypass it**. "Always" applies only to that domain + action keyword.
-- Long-term approvals can be reviewed or revoked by the user:
-  `sight-browse approvals` / `sight-browse unapprove <domain> [type]`.
-
 ## Trust and compliance
 
 The engine enforces per-domain authorization, robots.txt pre-checks, rate limiting, and
