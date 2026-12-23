@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sight Browse · 敏感操作审批</title>
+<title>Sight Browse</title>
 <link rel="icon" type="image/png" href="logo.png">
 <link rel="stylesheet" href="style.css">
 <style>
@@ -26,20 +26,58 @@
 <body>
 <div class="wrap">
   <div class="card">
-    <div class="badge">需要人工确认</div>
-    <h1>Agent 请求执行敏感操作</h1>
-    <div class="detail" id="info">正在读取待审批请求…</div>
+    <div class="badge" id="badge"></div>
+    <h1 id="title"></h1>
+    <div class="detail" id="info"></div>
     <div class="btns" id="btns" style="display:none">
-      <button class="primary" onclick="decide('once')">允许一次</button>
-      <button class="always" onclick="decide('always')">本站点始终允许此类</button>
-      <button class="danger" onclick="decide('reject')">拒绝</button>
+      <button class="primary" id="b-once" onclick="decide('once')"></button>
+      <button class="always" id="b-always" onclick="decide('always')"></button>
+      <button class="danger" id="b-reject" onclick="decide('reject')"></button>
     </div>
-    <div class="msg">
-      在你确认前，引擎已暂停，不会执行该动作。批准仅作用于本次动作；“始终允许”仅记录该域名下这一关键词，可随时在 <code>~/.sight-browse/trust.json</code> 撤销。
-    </div>
+    <div class="msg" id="msg"></div>
   </div>
 </div>
 <script>
+// 界面语言跟随浏览器/系统语言：中文环境显示中文，其余显示英文。
+const EN = !String(navigator.language || 'zh').toLowerCase().startsWith('zh');
+document.documentElement.lang = EN ? 'en' : 'zh-CN';
+const T = EN ? {
+  pageTitle: 'Sight Browse · Sensitive action',
+  badge: 'Needs your confirmation',
+  title: 'The agent wants to perform a sensitive action',
+  loading: 'Reading the pending request…',
+  none: 'Nothing is pending. This window will close automatically.',
+  action: 'Action', domain: 'Domain', keyword: 'Type', time: 'Requested',
+  once: 'Allow once', always: 'Always allow this type here', reject: 'Deny',
+  msg: 'The engine is paused until you decide. “Allow once” applies to this action only; “Always allow” remembers this domain and type, and can be revoked any time in <code>trust.json</code>.',
+  recorded: 'Decision recorded. The task continues.',
+  failed: 'Failed: ',
+  requestFailed: 'Request failed: ',
+  readFailed: 'Cannot read approval state: ',
+} : {
+  pageTitle: 'Sight Browse · 敏感操作审批',
+  badge: '需要人工确认',
+  title: 'Agent 请求执行敏感操作',
+  loading: '正在读取待审批请求…',
+  none: '当前无待审批操作，本窗口将自动关闭。',
+  action: '动作', domain: '域名', keyword: '敏感类型', time: '请求时间',
+  once: '允许一次', always: '本站点始终允许此类', reject: '拒绝',
+  msg: '在你确认前，引擎已暂停，不会执行该动作。批准仅作用于本次动作；“始终允许”仅记录该域名下这一关键词，可随时在 <code>trust.json</code> 撤销。',
+  recorded: '已记录你的决定，任务继续执行。',
+  failed: '操作失败: ',
+  requestFailed: '提交失败: ',
+  readFailed: '无法读取审批状态: ',
+};
+function applyStatic(){
+  document.title = T.pageTitle;
+  document.getElementById('badge').textContent = T.badge;
+  document.getElementById('title').textContent = T.title;
+  document.getElementById('b-once').textContent = T.once;
+  document.getElementById('b-always').textContent = T.always;
+  document.getElementById('b-reject').textContent = T.reject;
+  document.getElementById('msg').innerHTML = T.msg;
+  document.getElementById('info').textContent = T.loading;
+}
 let done = false;
 // 审批专用令牌从 URL 片段读取（# 部分不会发送到服务器，也不会进入访问日志）。
 // 正则用 [^&]+ 而非仅 hex，以兼容自定义 BF_TOKEN（可含非十六进制字符）；再 decode 处理转义。
@@ -52,18 +90,18 @@ async function poll(){
     const r = await fetch('/api/approval', {headers: AUTH_HEADERS});
     const d = await r.json();
     if(!d.pending || !d.request){
-      document.getElementById('info').textContent = '当前无待审批操作，本窗口将自动关闭。';
+      document.getElementById('info').textContent = T.none;
       done = true; setTimeout(()=>window.close(), 900); return;
     }
     const q = d.request;
     document.getElementById('info').innerHTML =
-      '<div class="row"><b>动作：</b>' + esc(q.detail) + '</div>' +
-      '<div class="row"><b>域名：</b>' + esc(q.domain) + '</div>' +
-      '<div class="row"><b>敏感类型：</b>' + esc(q.keyword) + '</div>' +
-      '<div class="row"><b>请求时间：</b>' + esc(q.created_at) + '</div>';
+      '<div class="row"><b>' + T.action + ':</b> ' + esc(q.detail) + '</div>' +
+      '<div class="row"><b>' + T.domain + ':</b> ' + esc(q.domain) + '</div>' +
+      '<div class="row"><b>' + T.keyword + ':</b> ' + esc(q.keyword) + '</div>' +
+      '<div class="row"><b>' + T.time + ':</b> ' + esc(q.created_at) + '</div>';
     document.getElementById('btns').style.display = 'flex';
   }catch(e){
-    document.getElementById('info').textContent = '无法读取审批状态: ' + e;
+    document.getElementById('info').textContent = T.readFailed + e;
   }
   if(!done) setTimeout(poll, 700);
 }
@@ -75,15 +113,16 @@ async function decide(decision){
     });
     let d;
     try { d = await r.json(); } catch(e) { d = {ok:false, error:'HTTP ' + r.status}; }
-    document.getElementById('info').textContent = d.ok ? '已记录你的决定，任务继续执行。' : ('操作失败: ' + (d.error || JSON.stringify(d)));
+    document.getElementById('info').textContent = d.ok ? T.recorded : (T.failed + (d.error || JSON.stringify(d)));
   }catch(e){
-    document.getElementById('info').textContent = '提交失败: ' + e;
+    document.getElementById('info').textContent = T.requestFailed + e;
   }
   document.getElementById('btns').style.display = 'none';
   done = true;
   setTimeout(()=>window.close(), 900);
 }
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+applyStatic();
 poll();
 </script>
 </body>

@@ -170,7 +170,23 @@ func TestComputeDeltaAndFormat(t *testing.T) {
 	if d.Unchanged != 1 {
 		t.Fatalf("Unchanged=%d, want 1", d.Unchanged)
 	}
-	text := formatSnapshotDelta(snap, d)
+	// URL 变化：不能只回 "+ 元素"（没有新 ref 且更费 token），应给地址变化 + 新页面完整结构。
+	changed := snap
+	changed.CompactJSON = `{"u":"https://example.com/next","f":"i,r,n,p,t,v,c","e":[["e1","link","首页"]]}`
+	text := formatSnapshotDelta(changed, d)
+	for _, want := range []string{"地址变化: https://example.com/ -> https://example.com/next",
+		"新页面完整结构", `"u":"https://example.com/next"`, "元素 3 个"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("换页增量文本缺少 %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "+ [link]") {
+		t.Fatalf("换页后不应再逐条输出 + 元素行:\n%s", text)
+	}
+
+	// 同页增量：仍输出新增/变化/移除行。
+	d.URLChanged = false
+	text = formatSnapshotDelta(snap, d)
 	for _, want := range []string{"新增 1", "变化 1", "移除 1", "+ [link] 新入口", "~ [button] 提交", "- [link] 旧入口"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("增量文本缺少 %q:\n%s", want, text)

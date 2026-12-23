@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -53,11 +54,8 @@ func approvalFile() (string, error) {
 	if p := os.Getenv("BF_APPROVAL_FILE"); p != "" {
 		return p, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(home, ".sight-browse")
+	// 与其它配置一致使用 configDir()：BF_CONFIG_DIR / 测试隔离对审批状态同样生效。
+	dir := configDir()
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -127,8 +125,11 @@ func SensitiveKeyword(text string) string {
 	return ""
 }
 
-// waitForApproval 阻塞等待人工决策；超时自动拒绝。
-func waitForApproval(domain, detail, keyword string, stepIndex int) error {
+// waitForApproval 阻塞等待人工决策；超时自动拒绝；任务取消时立即中止（并清理待审批状态）。
+func waitForApproval(ctx context.Context, domain, detail, keyword string, stepIndex int) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// 用户可能在其它进程里刚刚修改了 trust.json（长期批准 / 关闭审批）。
 	globalTrust.ReloadIfChanged()
 	if globalTrust.ApprovalAllows(domain, keyword) {
@@ -157,6 +158,15 @@ func waitForApproval(domain, detail, keyword string, stepIndex int) error {
 
 	deadline := time.Now().Add(globalTrust.ApprovalTimeout())
 	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			if cur, err := ReadApproval(); err == nil && cur.ID == req.ID && cur.Status == approvalPending {
+				cur.Status = approvalRejected
+				_ = WriteApproval(cur)
+			}
+			return fmt.Errorf("任务已取消，敏感操作审批已中止")
+		default:
+		}
 		cur, err := ReadApproval()
 		if err == nil && cur.ID == req.ID && cur.Status != approvalPending {
 			switch cur.Status {
@@ -169,7 +179,15 @@ func waitForApproval(domain, detail, keyword string, stepIndex int) error {
 				return fmt.Errorf("用户拒绝了敏感操作: %s", detail)
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if c, e := ReadApproval(); e == nil && c.ID == req.ID && c.Status == approvalPending {
+				c.Status = approvalRejected
+				_ = WriteApproval(c)
+			}
+			return fmt.Errorf("任务已取消，敏感操作审批已中止")
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 	cur, err := ReadApproval()
 	if err == nil && cur.ID == req.ID {

@@ -53,11 +53,12 @@ type TrustConfig struct {
 
 // TrustStore 是运行时的信任策略实例。
 type TrustStore struct {
-	mu       sync.Mutex
-	config   TrustConfig
-	lastPace time.Time
-	client   *http.Client
-	fileMod  time.Time // trust.json 最近一次加载时的修改时间（用于热加载）
+	mu        sync.Mutex
+	config    TrustConfig
+	lastPace  time.Time
+	client    *http.Client
+	fileMod   time.Time       // trust.json 最近一次加载时的修改时间（用于热加载）
+	onceAllow map[string]bool // 本次运行内「仅本次允许」的域名（不持久化，重启后失效）
 
 	robotsMu sync.Mutex
 	robots   map[string]robotsCacheEntry // origin -> 已解析的 robots 规则
@@ -127,10 +128,37 @@ func LoadTrust() (*TrustStore, error) {
 		cfg.ApprovalTimeoutSec = 120
 	}
 	return &TrustStore{
-		config:  cfg,
-		client:  &http.Client{Timeout: 3 * time.Second},
-		fileMod: fileMod,
+		config:    cfg,
+		client:    &http.Client{Timeout: 3 * time.Second},
+		fileMod:   fileMod,
+		onceAllow: map[string]bool{},
 	}, nil
+}
+
+// AllowOnce 在本次运行内临时放行一个域名（用户点了「仅本次允许」）：
+// 不写入 trust.json，重启引擎后失效。
+func (t *TrustStore) AllowOnce(domain string) {
+	domain = normalizeDomain(domain)
+	if domain == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.onceAllow == nil {
+		t.onceAllow = map[string]bool{}
+	}
+	t.onceAllow[domain] = true
+	t.mu.Unlock()
+}
+
+// RemoveOnce 撤销一次「仅本次允许」的临时放行（任务结束时由执行器清理，避免跨任务残留）。
+func (t *TrustStore) RemoveOnce(domain string) {
+	domain = normalizeDomain(domain)
+	if domain == "" {
+		return
+	}
+	t.mu.Lock()
+	delete(t.onceAllow, domain)
+	t.mu.Unlock()
 }
 
 // reloadConfigLocked 从磁盘重新读取 trust.json 并套用默认值。调用方必须持有 t.mu。
@@ -302,9 +330,22 @@ func (t *TrustStore) SetGrant(domain, action string) (string, error) {
 type AccessDecision struct {
 	Allowed bool   `json:"allowed"`
 	Domain  string `json:"domain"`
-	Via     string `json:"via,omitempty"` // local / user_allow / robots
+	Via     string `json:"via,omitempty"` // local / user_allow / user_once / robots
+	Kind    string `json:"kind,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 }
+
+// 访问决策类型：执行器据此决定是否值得向用户弹出窗口内授权页。
+const (
+	AccessInternal  = "internal"  // about:/data:/chrome 等浏览器内部地址
+	AccessNonHTTP   = "non-http"  // 非 http(s) 协议
+	AccessLocal     = "local"     // 本机地址，默认允许
+	AccessGranted   = "granted"   // 用户已长期授权
+	AccessOnce      = "once"      // 本次运行内「仅本次允许」
+	AccessUntrusted = "untrusted" // 未授权：可询问用户
+	AccessDenied    = "denied"    // 用户明确拒绝：不再询问
+	AccessRobots    = "robots"    // robots.txt 不允许：不再询问
+)
 
 // QuickCheck 只做「协议 + 逐站授权」的纯内存检查，不发任何网络请求。
 // 供 Playwright 导航请求层前置拦截使用（回调里不能做阻塞 IO）。robots.txt 仍由 CheckAccess 在 Navigate 前置处理。
@@ -313,16 +354,16 @@ func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
 	if err != nil || u.Host == "" {
 		// 无 host 的内部导航（about:blank / data: / chrome-extension 等）放通给浏览器自身。
 		if strings.HasPrefix(rawURL, "about:") || strings.HasPrefix(rawURL, "data:") || strings.HasPrefix(rawURL, "chrome") {
-			return AccessDecision{Allowed: true, Via: "internal"}
+			return AccessDecision{Allowed: true, Via: "internal", Kind: AccessInternal}
 		}
-		return AccessDecision{Allowed: false, Reason: "无效的导航地址: " + rawURL}
+		return AccessDecision{Allowed: false, Kind: AccessUntrusted, Reason: "无效的导航地址: " + rawURL}
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return AccessDecision{Allowed: true, Via: "non-http"}
+		return AccessDecision{Allowed: true, Via: "non-http", Kind: AccessNonHTTP}
 	}
 	domain := normalizeDomain(u.Host)
 	if isLocalDomain(domain) {
-		return AccessDecision{Allowed: true, Domain: domain, Via: "local"}
+		return AccessDecision{Allowed: true, Domain: domain, Via: "local", Kind: AccessLocal}
 	}
 	t.mu.Lock()
 	denied := false
@@ -333,16 +374,20 @@ func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
 		}
 	}
 	_, granted := t.config.Allow[domain]
+	once := t.onceAllow[domain]
 	t.mu.Unlock()
 	if denied {
-		return AccessDecision{Allowed: false, Domain: domain,
+		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessDenied,
 			Reason: fmt.Sprintf("域名 %s 已被拒绝，导航已拦截", domain)}
 	}
+	if once {
+		return AccessDecision{Allowed: true, Domain: domain, Via: "user_once", Kind: AccessOnce}
+	}
 	if !granted {
-		return AccessDecision{Allowed: false, Domain: domain,
+		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessUntrusted,
 			Reason: fmt.Sprintf("未授权访问 %s（逐站授权）。确认有权操作后运行: sight-browse allow %s", domain, domain)}
 	}
-	return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow"}
+	return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow", Kind: AccessGranted}
 }
 
 // CheckAccess 按「逐站授权 → robots.txt」顺序决策是否允许访问该 URL。
@@ -351,14 +396,14 @@ func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 	t.ReloadIfChanged()
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
-		return AccessDecision{Allowed: false, Reason: "无效的 URL: " + rawURL}
+		return AccessDecision{Allowed: false, Kind: AccessUntrusted, Reason: "无效的 URL: " + rawURL}
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return AccessDecision{Allowed: false, Reason: "仅支持 http/https 协议"}
+		return AccessDecision{Allowed: false, Kind: AccessNonHTTP, Reason: "仅支持 http/https 协议"}
 	}
 	domain := normalizeDomain(u.Host)
 	if isLocalDomain(domain) {
-		return AccessDecision{Allowed: true, Domain: domain, Via: "local"}
+		return AccessDecision{Allowed: true, Domain: domain, Via: "local", Kind: AccessLocal}
 	}
 
 	t.mu.Lock()
@@ -370,30 +415,42 @@ func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 		}
 	}
 	_, granted := t.config.Allow[domain]
+	once := t.onceAllow[domain]
 	skipRobots := t.config.SkipRobots[domain]
 	t.mu.Unlock()
 
 	if denied {
-		return AccessDecision{Allowed: false, Domain: domain,
+		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessDenied,
 			Reason: fmt.Sprintf("域名 %s 已被拒绝。如需授权请运行: sight-browse allow %s", domain, domain)}
 	}
-	if !granted {
-		return AccessDecision{Allowed: false, Domain: domain,
+	if !granted && !once {
+		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessUntrusted,
 			Reason: fmt.Sprintf("未授权访问 %s（逐站授权，与 GPT 浏览器一致）。确认你有权操作后运行: sight-browse allow %s", domain, domain)}
 	}
+	// 「仅本次允许」同样必须通过 robots.txt 预检（永久授权与一次性授权只区别于是否需要逐任务确认）。
+	onceOnly := once && !granted
+	allowDecision := func(via string) AccessDecision {
+		if onceOnly {
+			return AccessDecision{Allowed: true, Domain: domain, Via: "user_once", Kind: AccessOnce}
+		}
+		return AccessDecision{Allowed: true, Domain: domain, Via: via, Kind: AccessGranted}
+	}
 	if skipRobots {
-		return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow"}
+		return allowDecision("user_allow")
 	}
 	ok, detail, err := t.robotsAllowed(u)
 	if err != nil {
 		// robots.txt 不可达不视为禁止
-		return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow"}
+		return allowDecision("user_allow")
 	}
 	if !ok {
-		return AccessDecision{Allowed: false, Domain: domain,
+		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessRobots,
 			Reason: fmt.Sprintf("robots.txt 不允许访问 %s (%s)。请遵守站点规则。", u.Path, detail)}
 	}
-	return AccessDecision{Allowed: true, Domain: domain, Via: "robots"}
+	if onceOnly {
+		return allowDecision("")
+	}
+	return allowDecision("robots")
 }
 
 type robotsRule struct {
@@ -600,6 +657,9 @@ func (t *TrustStore) MaxSteps() int {
 }
 
 // DetectChallenge 识别验证码 / 风控挑战页；命中即停，绝不尝试绕过。
+// 判定刻意保守：只有明确的挑战页信号才命中。
+// 单独的「请输入验证码」等表单必填校验文案不算挑战页（否则普通登录表单的错误提示
+// 会让引擎误暂停），需同时出现验证挑战的上下文词。
 func DetectChallenge(title, body string, status int) string {
 	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
 		return fmt.Sprintf("站点返回 HTTP %d（风控拦截）", status)
@@ -612,15 +672,25 @@ func DetectChallenge(title, body string, status int) string {
 		"checking your browser",
 		"access denied",
 		"robot check",
+		"i'm not a robot",
+		"hcaptcha",
 		"人机验证",
 		"安全验证",
-		"请完成验证码",
-		"请输入验证码",
 		"滑动验证",
+		"拖动滑块",
 	}
 	for _, s := range strong {
 		if strings.Contains(hay, s) {
 			return "检测到人机验证/风控挑战页: " + s
+		}
+	}
+	// 弱信号：「验证码 / captcha / turnstile / recaptcha」字样本身不够
+	// （登录页必填校验、页脚 reCAPTCHA 徽标都会出现），必须伴随挑战上下文词。
+	if strings.Contains(hay, "验证码") || strings.Contains(hay, "captcha") || strings.Contains(hay, "turnstile") {
+		for _, s := range []string{"请完成", "请拖动", "请点击", "滑块", "验证失败", "挑战", "challenge", "verify you are human", "checking your browser"} {
+			if strings.Contains(hay, s) {
+				return "检测到人机验证/风控挑战页: 验证码"
+			}
 		}
 	}
 	return ""
@@ -686,6 +756,40 @@ func (t *TrustStore) AddApprovedAction(domain, keyword string) error {
 	t.config.ApprovedActions = append(t.config.ApprovedActions, ApprovedAction{Domain: domain, Keyword: keyword})
 	t.mu.Unlock()
 	return t.Save()
+}
+
+// ApprovedActions 返回已长期批准的「域名 + 敏感类型」列表（副本）。
+func (t *TrustStore) ApprovedActions() []ApprovedAction {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]ApprovedAction, len(t.config.ApprovedActions))
+	copy(out, t.config.ApprovedActions)
+	return out
+}
+
+// RevokeApprovedAction 撤销长期批准：keyword 为空时撤销该域名的全部批准。返回撤销条数。
+func (t *TrustStore) RevokeApprovedAction(domain, keyword string) (int, error) {
+	domain = normalizeDomain(domain)
+	if domain == "" || strings.ContainsAny(domain, "/ \t\r\n") {
+		return 0, fmt.Errorf("无效域名: %q", domain)
+	}
+	keyword = strings.ToLower(strings.TrimSpace(keyword))
+	t.mu.Lock()
+	kept := t.config.ApprovedActions[:0]
+	removed := 0
+	for _, a := range t.config.ApprovedActions {
+		if normalizeDomain(a.Domain) == domain && (keyword == "" || strings.ToLower(a.Keyword) == keyword) {
+			removed++
+			continue
+		}
+		kept = append(kept, a)
+	}
+	t.config.ApprovedActions = kept
+	t.mu.Unlock()
+	if removed == 0 {
+		return 0, nil
+	}
+	return removed, t.Save()
 }
 
 func (t *TrustStore) ApprovalTimeout() time.Duration {

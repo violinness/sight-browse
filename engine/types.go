@@ -26,10 +26,11 @@ type Task struct {
 
 // TaskOptions 控制引擎的智能能力开关。
 type TaskOptions struct {
-	SmartLocate bool `json:"smart_locate"` // 语义定位（多策略回退）
-	CompactDOM  bool `json:"compact_dom"`  // DOM 精简
-	Incremental bool `json:"incremental"`  // 增量更新
-	AutoRetry   bool `json:"auto_retry"`   // 失败恢复/重试
+	SmartLocate bool `json:"smart_locate"`    // 语义定位（多策略回退）
+	CompactDOM  bool `json:"compact_dom"`     // DOM 精简
+	Incremental bool `json:"incremental"`     // 增量更新
+	AutoRetry   bool `json:"auto_retry"`      // 失败恢复/重试
+	Delta       bool `json:"delta,omitempty"` // 交互单步默认只回相对上次观察的元素级增量
 }
 
 // DefaultOptions 给出一套适合演示的默认值。
@@ -37,10 +38,17 @@ func DefaultOptions() TaskOptions {
 	return TaskOptions{SmartLocate: true, CompactDOM: true, Incremental: true, AutoRetry: true}
 }
 
-// IsZero 判断四个开关是否都未设置：REST 客户端省略 options 时据此套用默认值，
+// InteractiveOptions 用于 click / input / navigate 等交互单步：在默认能力上启用增量返回。
+func InteractiveOptions() TaskOptions {
+	o := DefaultOptions()
+	o.Delta = true
+	return o
+}
+
+// IsZero 判断开关是否都未设置：REST 客户端省略 options 时据此套用默认值，
 // 避免默认全关导致行为与 MCP 调用不一致。
 func (o TaskOptions) IsZero() bool {
-	return !o.SmartLocate && !o.CompactDOM && !o.Incremental && !o.AutoRetry
+	return !o.SmartLocate && !o.CompactDOM && !o.Incremental && !o.AutoRetry && !o.Delta
 }
 
 // Element 是页面中的一个可交互节点（精简后的表示）。
@@ -123,9 +131,13 @@ type TaskResult struct {
 	Success bool         `json:"success"`
 	Final   PageSnapshot `json:"final"`
 	Trace   []StepResult `json:"trace"`
-	Metrics Metrics      `json:"metrics"`
-	Error   string       `json:"error,omitempty"`
-	Trust   *TrustReport `json:"trust,omitempty"`
+	// Delta 仅在 Options.Delta=true、存在上次观察、同页有变化且增量比完整快照更小时返回；
+	// 此时 MCP/CLI 默认只回增量（Final.CompactJSON 仍保留完整快照供 API 消费者使用）。
+	Delta     *SnapshotDelta `json:"delta,omitempty"`
+	DeltaText string         `json:"delta_text,omitempty"`
+	Metrics   Metrics        `json:"metrics"`
+	Error     string         `json:"error,omitempty"`
+	Trust     *TrustReport   `json:"trust,omitempty"`
 }
 
 // Metrics 中的 Traditional* 字段均为本地启发式估算（非真实 LLM 调用），

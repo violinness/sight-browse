@@ -31,6 +31,8 @@ func usage() {
   sight-browse init [--force]    首次安装：下载浏览器与驱动到本机缓存
   sight-browse update [--force]  更新/修复浏览器运行时到当前版本
   sight-browse status            查看浏览器运行时状态与缓存占用
+  sight-browse doctor            一键自检：运行时/端口/令牌/信任配置/日志/MCP 集成
+  sight-browse logs [行数]       查看统一日志（~/.sight-browse/logs/engine.log）
   sight-browse setup             自动配置 Claude/Cursor 等 MCP 客户端（一条命令搞定）
   sight-browse login <url> [p]   有头登录站点并保存登录态到 profile（p 默认为 default）
   sight-browse allow <域名>...    逐站授权（与 GPT 一致；未授权域名默认拒绝访问）
@@ -38,8 +40,11 @@ func usage() {
   sight-browse unallow <域名>...  撤销授权或拒绝
   sight-browse approve [once|always]  批准待确认的敏感操作
   sight-browse reject            拒绝待确认的敏感操作
+  sight-browse approvals         查看已长期批准的敏感操作
+  sight-browse unapprove <域名> [敏感类型]  撤销长期批准
   sight-browse trust             查看信任与合规策略、已授权域名
   sight-browse port [端口]        查看/设置常驻服务端口（默认 18764，避开 8080）
+  sight-browse start [url]       查看/设置启动页（default 恢复默认）
   sight-browse instance          查看当前唯一的常驻实例与其控制地址
   sight-browse token             打印本地 REST 令牌（给受信任的本地脚本使用）
   sight-browse quit              关闭正在运行的常驻实例（浏览器窗口与服务）
@@ -86,6 +91,10 @@ func main() {
 		cmdUpdate()
 	case "status":
 		cmdStatus()
+	case "doctor":
+		cmdDoctor()
+	case "logs":
+		cmdLogs()
 	case "setup":
 		cmdSetup()
 	case "login":
@@ -100,10 +109,16 @@ func main() {
 		cmdApprove()
 	case "reject":
 		cmdReject()
+	case "approvals":
+		cmdApprovals()
+	case "unapprove":
+		cmdUnapprove()
 	case "trust":
 		cmdTrust()
 	case "port":
 		cmdPort()
+	case "start":
+		cmdStartPage()
 	case "instance":
 		cmdInstance()
 	case "token":
@@ -189,6 +204,8 @@ func startServe(openDesktop bool) {
 		return
 	}
 	defer removeInstance()
+	logInfo("常驻实例启动 pid=%d port=%d version=%s desktop=%v", os.Getpid(), portNum, appVersion, openDesktop)
+	defer logInfo("常驻实例退出 pid=%d", os.Getpid())
 
 	engine = newEngine()
 	port := strconv.Itoa(portNum)
@@ -206,10 +223,12 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
 	mux.HandleFunc("/api/approval", handleApproval)
+	mux.HandleFunc("/api/consent", handleConsent)
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
 	mux.HandleFunc("/", handleStatic)
 
 	setupApprovalHooks(port, approvalScopeToken(token))
+	setupConsentHooks(port, consentScopeToken(token))
 
 	printUsageNotice()
 	if openDesktop {
@@ -254,6 +273,7 @@ func startServe(openDesktop bool) {
 	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		removeInstance()
+		logError("HTTP 服务异常退出: %v", err)
 		log.Fatal(err)
 	}
 }
@@ -581,76 +601,78 @@ func handleApproval(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func handleConsent(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		req, ok := PendingConsent()
+		writeJSON(w, map[string]interface{}{"pending": ok, "request": req})
+	case http.MethodPost:
+		var body struct {
+			ID       string `json:"id"`
+			Decision string `json:"decision"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		req, err := ResolveConsent(body.ID, body.Decision)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "request": req})
+	default:
+		http.Error(w, "GET/POST only", http.StatusMethodNotAllowed)
+	}
+}
+
+// setupPromptTab 为审批/授权页提供统一的提示标签管理：
+// onRequest 在可见窗口中打开提示页并报告是否成功，onDone 在决策后关闭提示页并恢复视图。
+// 提示页通过 PromptTabDriver 打开/关闭，不改变 Agent 活动页与会话标签绑定。
+func setupPromptTab(pageName, port, token string) (onRequest func() bool, onDone func()) {
+	var mu sync.Mutex
+	open := false
+
+	onRequest = func() bool {
+		pd, ok := engine.driver.(PromptTabDriver)
+		if !ok {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		// scoped token 作为 URL 片段（#）传入：不会发到服务端日志，仅本页 JS 可读。
+		// 它是从主令牌派生的页面专用令牌，泄露也只能读写对应端点，不能执行任务。
+		target := fmt.Sprintf("http://127.0.0.1:%s/%s#token=%s", port, pageName, token)
+		if err := pd.OpenPromptTab(target); err != nil {
+			open = false
+			return false
+		}
+		open = true
+		return true
+	}
+	onDone = func() {
+		pd, ok := engine.driver.(PromptTabDriver)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !open {
+			return
+		}
+		open = false
+		_ = pd.ClosePromptTab(pageName)
+	}
+	return onRequest, onDone
+}
+
 // setupApprovalHooks 在可见窗口中弹出审批页，用户决策后自动收起并回到原标签。
 func setupApprovalHooks(port, token string) {
-	var mu sync.Mutex
-	approvalTab := -1
-	prevTab := -1
+	onRequest, onDone := setupPromptTab("approval.html", port, token)
+	SetApprovalHooks(func(ApprovalRequest) { onRequest() }, onDone)
+}
 
-	SetApprovalHooks(func(req ApprovalRequest) {
-		td, ok := engine.driver.(TabDriver)
-		if !ok {
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		prevTab = -1
-		approvalTab = -1
-		if tabs, err := td.Tabs(); err == nil {
-			for _, t := range tabs {
-				if t.Active {
-					prevTab = t.Index
-					break
-				}
-			}
-		}
-		// scoped token 作为 URL 片段（#）传入：不会发到服务端日志，仅本页 JS 可读。
-		// 它是从主令牌派生的审批专用令牌，泄露也只能读写 /api/approval，不能执行任务。
-		target := fmt.Sprintf("http://127.0.0.1:%s/approval.html#token=%s", port, token)
-		if _, err := td.NewTab(target); err == nil {
-			if tabs, err := td.Tabs(); err == nil {
-				for _, t := range tabs {
-					if strings.Contains(t.URL, "/approval.html") {
-						approvalTab = t.Index
-					}
-				}
-			}
-		}
-	}, func() {
-		td, ok := engine.driver.(TabDriver)
-		if !ok {
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if approvalTab >= 0 {
-			tabs, err := td.Tabs()
-			if err == nil {
-				idx := -1
-				if approvalTab < len(tabs) && strings.Contains(tabs[approvalTab].URL, "/approval.html") {
-					idx = approvalTab
-				} else {
-					for i, t := range tabs {
-						if strings.Contains(t.URL, "/approval.html") {
-							idx = i
-							break
-						}
-					}
-				}
-				if idx >= 0 {
-					_, _ = td.CloseTab(idx)
-					if idx <= prevTab && prevTab > 0 {
-						prevTab--
-					}
-				}
-			}
-		}
-		if prevTab >= 0 {
-			_, _ = td.SelectTab(prevTab)
-		}
-		approvalTab = -1
-		prevTab = -1
-	})
+// setupConsentHooks 在可见窗口中弹出域名授权页，用户决策后自动收起并回到原标签。
+func setupConsentHooks(port, token string) {
+	onRequest, onDone := setupPromptTab("consent.html", port, token)
+	SetConsentHooks(func(ConsentRequest) bool { return onRequest() }, onDone)
 }
 
 // cmdGrant 由用户本人执行逐站授权/拒绝，避免 Agent 自行给自己放权。
@@ -688,11 +710,49 @@ func cmdTrust() {
 	fmt.Println(string(b))
 }
 
+// cmdApprovals 列出长期批准的敏感操作（审批页选择「始终允许」后记录）。
+func cmdApprovals() {
+	actions := globalTrust.ApprovedActions()
+	if len(actions) == 0 {
+		fmt.Println("当前没有长期批准的敏感操作。")
+		fmt.Println("任务中在审批页选择「始终允许」后会记录在这里；可用 sight-browse unapprove 撤销。")
+		return
+	}
+	fmt.Printf("已长期批准的敏感操作（%d 项）:\n", len(actions))
+	for _, a := range actions {
+		fmt.Printf("  %-30s %s\n", a.Domain, a.Keyword)
+	}
+	fmt.Println("\n撤销: sight-browse unapprove <域名> [敏感类型]（省略敏感类型则撤销该域名全部）")
+}
+
+// cmdUnapprove 撤销长期批准：sight-browse unapprove <域名> [敏感类型]。
+func cmdUnapprove() {
+	if len(os.Args) < 3 {
+		fmt.Println("用法: sight-browse unapprove <域名> [敏感类型]")
+		os.Exit(1)
+	}
+	domain := os.Args[2]
+	keyword := ""
+	if len(os.Args) >= 4 {
+		keyword = os.Args[3]
+	}
+	n, err := globalTrust.RevokeApprovedAction(domain, keyword)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "错误:", err)
+		os.Exit(1)
+	}
+	if n == 0 {
+		fmt.Printf("没有找到 %s 的长期批准（sight-browse approvals 查看全部）\n", domain)
+		return
+	}
+	fmt.Printf("✓ 已撤销 %d 项长期批准: %s\n", n, domain)
+}
+
 // handleStatic 只服务内置审批页所需的白名单静态资源，
 // 不再提供起始页/演示页/面板，也避免从当前目录向上读取任意文件。
 func handleStatic(w http.ResponseWriter, r *http.Request) {
 	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-	if clean != "approval.html" && clean != "style.css" && clean != "logo.png" {
+	if clean != "approval.html" && clean != "consent.html" && clean != "style.css" && clean != "logo.png" {
 		http.NotFound(w, r)
 		return
 	}

@@ -17,6 +17,7 @@ func newSecureTestServer(t *testing.T, token string) *httptest.Server {
 	mux.HandleFunc("/api/goal", handleGoal)
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
 	mux.HandleFunc("/api/approval", handleApproval)
+	mux.HandleFunc("/api/consent", handleConsent)
 	return httptest.NewServer(withAuth(mux, token))
 }
 
@@ -100,5 +101,34 @@ func TestApprovalScopedTokenCannotRunTasks(t *testing.T) {
 	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/approval", tok, "")
 	if code != http.StatusOK {
 		t.Fatalf("主令牌应能读 /api/approval, got %d", code)
+	}
+}
+
+// TestConsentScopedTokenIsolation 验证授权页的 scoped token 只能读写 /api/consent，
+// 且与审批页的作用域互相隔离（任一 token 泄露都不能扩大权限）。
+func TestConsentScopedTokenIsolation(t *testing.T) {
+	const tok = "consent-scope-token"
+	srv := newSecureTestServer(t, tok)
+	defer srv.Close()
+	scoped := consentScopeToken(tok)
+
+	code, _ := doReq(t, http.MethodGet, srv.URL+"/api/consent", scoped, "")
+	if code != http.StatusOK {
+		t.Fatalf("授权页 scoped token 应能读 /api/consent, got %d", code)
+	}
+	for _, path := range []string{"/api/health", "/api/approval", "/api/goal"} {
+		code, _ = doReq(t, http.MethodGet, srv.URL+path, scoped, "")
+		if code != http.StatusUnauthorized {
+			t.Fatalf("授权页 scoped token 不应访问 %s, got %d", path, code)
+		}
+	}
+	// 审批页 token 同样不能访问授权端点。
+	code, _ = doReq(t, http.MethodGet, srv.URL+"/api/consent", approvalScopeToken(tok), "")
+	if code != http.StatusUnauthorized {
+		t.Fatalf("审批页 scoped token 不应访问 /api/consent, got %d", code)
+	}
+	// 两个 scoped token 互不相同，也不能反推主令牌。
+	if scoped == tok || scoped == approvalScopeToken(tok) {
+		t.Fatal("授权页 scoped token 必须独立派生")
 	}
 }

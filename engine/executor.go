@@ -66,6 +66,11 @@ func (e *Engine) ObserveSnapshot(id string) (PageSnapshot, bool) {
 	snap := e.driver.Snapshot(sess.page, true)
 	sortElements(snap.Elements)
 	snap.CompactJSON = compactSnapshotJSON(snap.URL, snap.Elements)
+	// 完整观察也是“模型已看到的结构”，后续交互增量以它为基准。
+	e.mu.Lock()
+	sess.deltaElems = elementKeyMap(snap.Elements)
+	sess.deltaURL = snap.URL
+	e.mu.Unlock()
 	return snap, true
 }
 
@@ -98,9 +103,14 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 	// 任务执行期间开启文档导航守卫（覆盖链接点击/重定向/弹窗），执行结束后恢复。
 	agentNavigationActive.Store(true)
 	defer agentNavigationActive.Store(false)
+	driver := e.driver
+	// 导航守卫作用域：快照任务开始前已存在的用户标签页，任务期间新出现/被操作的页面均受控。
+	if sc, ok := driver.(agentScopeDriver); ok {
+		sc.BeginAgentScope()
+		defer sc.EndAgentScope()
+	}
 
 	opts := task.Options
-	driver := e.driver
 	sid := task.SessionID
 	if sid == "" {
 		sid = "default"
@@ -108,6 +118,10 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 	sess := e.session(sid)
 	inputs := sess.inputs
 	page := sess.page
+	logInfo("任务开始 id=%s session=%s steps=%d", task.ID, sid, len(task.Steps))
+	defer func() {
+		logInfo("任务结束 id=%s 用时=%s", task.ID, time.Since(start).Round(time.Millisecond))
+	}()
 
 	// 支持独立标签页的驱动：每个会话绑定自己的标签页，切会话只切标签，
 	// 不重新导航，也不会打断其它会话的页面。
@@ -152,6 +166,23 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 	trust := globalTrust
 	var trustReport *TrustReport
 	checkedDomain := ""
+	// 「仅本次允许」仅对当前任务有效：任务结束时撤销本任务内授权过的一次性域名。
+	var onceDomains []string
+	defer func() {
+		for _, d := range onceDomains {
+			trust.RemoveOnce(d)
+		}
+	}()
+	askConsent := func(domain, reason string) bool {
+		outcome := AskDomainConsent(ctx, domain, reason)
+		if outcome == "" {
+			return false
+		}
+		if outcome == consentApprovedOnce {
+			onceDomains = append(onceDomains, domain)
+		}
+		return true
+	}
 	stopTrust := func(status, domain, msg string, sr *StepResult, elapsed int64) {
 		trustReport = &TrustReport{Status: status, Domain: domain, Message: msg}
 		sr.OK = false
@@ -174,6 +205,12 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		}
 		if step.Action == "navigate" {
 			dec := trust.CheckAccess(step.URL)
+			// 未授权域名（非明确拒绝、非 robots 禁止）：在可见窗口内询问用户。
+			if !dec.Allowed && dec.Kind == AccessUntrusted {
+				if askConsent(dec.Domain, dec.Reason) {
+					dec = trust.CheckAccess(step.URL)
+				}
+			}
 			if !dec.Allowed {
 				status := "blocked_by_policy"
 				if strings.Contains(dec.Reason, "robots.txt") {
@@ -189,6 +226,7 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		if opts.AutoRetry {
 			maxAttempts = 2
 		}
+		consentTries := 0
 
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			if ctx.Err() != nil {
@@ -200,7 +238,19 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 			if setter, ok := driver.(interface{ SetDialogPolicy(bool) }); ok {
 				setter.SetDialogPolicy(false)
 			}
-			err = e.runStep(driver, step, &page, inputs, &sr, opts.SmartLocate)
+			err = e.runStep(ctx, driver, step, &page, inputs, &sr, opts.SmartLocate, askConsent)
+			// 导航守卫可能中止了本步骤触发的跳转（链接点击/重定向/弹窗）：询问用户后重试一次。
+			blocked := takeBlockedNavigation(driver)
+			if err == nil && blocked != "" {
+				dec := trust.CheckAccess(blocked)
+				if dec.Kind == AccessUntrusted && consentTries < 2 && askConsent(dec.Domain, dec.Reason) {
+					consentTries++
+					maxAttempts++
+					sr.Retries++
+					continue
+				}
+				err = fmt.Errorf("%s", dec.Reason)
+			}
 			if err == nil {
 				break
 			}
@@ -251,6 +301,11 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 				domain := normalizeDomain(u.Host)
 				if domain != checkedDomain {
 					dec := trust.CheckAccess(page.URL)
+					if !dec.Allowed && dec.Kind == AccessUntrusted {
+						if askConsent(dec.Domain, dec.Reason) {
+							dec = trust.CheckAccess(page.URL)
+						}
+					}
 					if !dec.Allowed {
 						status := "blocked_by_policy"
 						if strings.Contains(dec.Reason, "robots.txt") {
@@ -279,6 +334,7 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 
 	// 最终快照 + 增量更新
 	var snap PageSnapshot
+	var deltaOut *SnapshotDelta
 	if page != nil {
 		snap = driver.Snapshot(page, opts.CompactDOM)
 		sortElements(snap.Elements)
@@ -295,7 +351,13 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		} else {
 			snap.Changed = true
 			sess.lastHash = h
+			if opts.Delta && sess.deltaElems != nil && sess.deltaURL == snap.URL {
+				deltaOut = computeDelta(sess.deltaElems, sess.deltaURL, snap)
+			}
 		}
+		// 无论本次是否返回增量，都记录“模型已看到的结构”，供下一次交互比较。
+		sess.deltaElems = elementKeyMap(snap.Elements)
+		sess.deltaURL = snap.URL
 		e.mu.Unlock()
 	}
 	// 跨标签页结果不被增量折叠，确保 Agent 一次拿到完整汇总。
@@ -304,6 +366,7 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		if last.OK && (last.Action == "tabs" || last.Action == "tabs_read") {
 			snap.CompactJSON = last.Detail
 			snap.Changed = true
+			deltaOut = nil
 		}
 	}
 
@@ -326,6 +389,7 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		snap.Elements[i].Placeholder = redact(snap.Elements[i].Placeholder, secrets)
 		snap.Elements[i].Href = redact(snap.Elements[i].Href, secrets)
 	}
+	redactDelta(deltaOut, secrets)
 	result := TaskResult{
 		TaskID:  task.ID,
 		Name:    redact(task.Name, secrets),
@@ -348,6 +412,14 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 	if canceled || ctx.Err() != nil {
 		result.Success = false
 		result.Error = "任务已取消"
+	}
+	// 只有成功、且紧凑增量确实比完整快照更小时才返回增量；否则保留完整快照。
+	// （如换页后旧引用失效、或同页大面积变化时增量反而更贵。）
+	if result.Success && deltaOut != nil {
+		if dj := compactDeltaJSON(snap.URL, deltaOut); len(dj) < len(snap.CompactJSON) {
+			result.Delta = deltaOut
+			result.DeltaText = formatSnapshotDelta(snap, deltaOut)
+		}
 	}
 
 	// 指标统计：传统方式为本地启发式估算（非真实 LLM 调用），仅用于说明相对差异。
@@ -378,8 +450,22 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 	return result
 }
 
-// runStep 执行单个步骤。smart 控制语义定位是否启用（TaskOptions.SmartLocate）。
-func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult, smart bool) error {
+// agentScopeDriver 支持在任务开始/结束时划定导航守卫作用域（哪些标签页算用户页）。
+type agentScopeDriver interface {
+	BeginAgentScope()
+	EndAgentScope()
+}
+
+// takeBlockedNavigation 取出并清除最近一次被导航守卫中止的地址；驱动不支持时返回空串。
+func takeBlockedNavigation(driver PageDriver) string {
+	if bd, ok := driver.(interface{ TakeBlockedNavigation() string }); ok {
+		return bd.TakeBlockedNavigation()
+	}
+	return ""
+}
+
+// runStep 执行单个步骤。ctx 供审批/授权等待响应取消；askConsent 用于按需询问域名授权。
+func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult, smart bool, askConsent func(domain, reason string) bool) error {
 	switch s.Action {
 	case "navigate":
 		p, err := driver.Navigate(s.URL)
@@ -422,7 +508,7 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 				label = info.Matched
 			}
 			if kw := SensitiveKeyword(s.Target + " " + label); kw != "" {
-				if err := waitForApproval(domain,
+				if err := waitForApproval(ctx, domain,
 					fmt.Sprintf("点击 [%s]（%s）", label, (*page).URL), kw, sr.Index); err != nil {
 					return err
 				}
@@ -532,6 +618,11 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 			sr.Detail = mustJSON(snaps)
 		case "tab_open":
 			dec := globalTrust.CheckAccess(s.URL)
+			if !dec.Allowed && dec.Kind == AccessUntrusted {
+				if askConsent != nil && askConsent(dec.Domain, dec.Reason) {
+					dec = globalTrust.CheckAccess(s.URL)
+				}
+			}
 			if !dec.Allowed {
 				return fmt.Errorf("%s", dec.Reason)
 			}

@@ -127,6 +127,16 @@ func TestDetectChallenge(t *testing.T) {
 	if r := DetectChallenge("商品搜索结果", "MacBook Air 13寸", 200); r != "" {
 		t.Fatalf("正常页面被误判: %s", r)
 	}
+	// 登录表单的必填校验文案不是挑战页（否则普通表单错误会让引擎误暂停）。
+	if r := DetectChallenge("登录", "请输入验证码", 0); r != "" {
+		t.Fatalf("表单必填校验被误判为挑战页: %s", r)
+	}
+	if r := DetectChallenge("登录", "验证码错误，请重新输入", 0); r != "" {
+		t.Fatalf("验证码错误提示被误判为挑战页: %s", r)
+	}
+	if r := DetectChallenge("", "请拖动滑块完成验证", 0); r == "" {
+		t.Fatal("应识别滑块验证")
+	}
 }
 
 func TestUserAgentHonestIdentity(t *testing.T) {

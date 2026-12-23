@@ -52,11 +52,20 @@ func approvalScopeToken(full string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// consentScopeToken 与 approvalScopeToken 同理，只是作用域换成窗口内域名授权页：
+// 它只能读写 /api/consent，不能执行任务，也不能读取审批状态。
+func consentScopeToken(full string) string {
+	mac := hmac.New(sha256.New, []byte("sight-browse/consent-scope/v1"))
+	_, _ = mac.Write([]byte(full))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // withAuth 对 /api/* 强制校验令牌；静态审批页本身不校验（但页内请求需带令牌）。
-// 大多数端点要求全权令牌；/api/approval 额外接受审批页专用的 scoped token。
+// 大多数端点要求全权令牌；/api/approval 与 /api/consent 额外接受各自页面的 scoped token。
 // 使用常量时间比较，避免时序侧信道。
 func withAuth(next http.Handler, token string) http.Handler {
-	scoped := approvalScopeToken(token)
+	scopedApproval := approvalScopeToken(token)
+	scopedConsent := consentScopeToken(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
@@ -70,10 +79,15 @@ func withAuth(next http.Handler, token string) http.Handler {
 			supplied = strings.TrimSpace(r.Header.Get("X-Sight-Browse-Token"))
 		}
 		fullOK := token != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) == 1
-		// scoped token 仅限审批端点，绝不让它通过其他 /api 路由。
+		// scoped token 仅限各自的页面端点，绝不让它通过其他 /api 路由。
 		// token 为空时必须整体拒绝，避免空串派生出可预测的 scoped 值。
-		scopedOK := token != "" && r.URL.Path == "/api/approval" &&
-			subtle.ConstantTimeCompare([]byte(supplied), []byte(scoped)) == 1
+		scopedOK := false
+		if token != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(scopedApproval)) == 1 {
+			scopedOK = r.URL.Path == "/api/approval"
+		}
+		if token != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(scopedConsent)) == 1 {
+			scopedOK = r.URL.Path == "/api/consent"
+		}
 		if !fullOK && !scopedOK {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)

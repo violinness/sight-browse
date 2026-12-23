@@ -1,0 +1,401 @@
+{
+  "ts": "2026-12-23 14:55:16",
+  "base": "http://127.0.0.1:18780",
+  "pages": [
+    {
+      "url": "https://github.com/",
+      "html": {
+        "chars": 574581,
+        "o200k": 216481,
+        "cl100k": 215717
+      },
+      "inner_text": {
+        "chars": 3664,
+        "o200k": 935,
+        "cl100k": 924
+      },
+      "compact_snapshot": {
+        "chars": 6109,
+        "o200k": 1752,
+        "cl100k": 1606
+      },
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 53472,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/"
+      },
+      "name": "GitHub 首页"
+    },
+    {
+      "url": "https://github.com/features",
+      "html": {
+        "chars": 369873,
+        "o200k": 129635,
+        "cl100k": 130108
+      },
+      "inner_text": {
+        "chars": 4434,
+        "o200k": 975,
+        "cl100k": 956
+      },
+      "compact_snapshot": {
+        "chars": 5444,
+        "o200k": 1556,
+        "cl100k": 1389
+      },
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 45225,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/features"
+      },
+      "name": "GitHub Features 功能页"
+    },
+    {
+      "url": "https://github.com/pricing",
+      "html": {
+        "chars": 1014695,
+        "o200k": 344390,
+        "cl100k": 345476
+      },
+      "inner_text": {
+        "chars": 12181,
+        "o200k": 2661,
+        "cl100k": 2674
+      },
+      "compact_snapshot": {
+        "chars": 11818,
+        "o200k": 2988,
+        "cl100k": 2707
+      },
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 103492,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/pricing"
+      },
+      "name": "GitHub Pricing 定价页"
+    },
+    {
+      "url": "https://github.com/microsoft/playwright",
+      "html": {
+        "chars": 460687,
+        "o200k": 179267,
+        "cl100k": 178999
+      },
+      "inner_text": {
+        "chars": 11045,
+        "o200k": 2675,
+        "cl100k": 2669
+      },
+      "compact_snapshot": {
+        "chars": 12497,
+        "o200k": 3730,
+        "cl100k": 3438
+      },
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 144101,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/microsoft/playwright"
+      },
+      "name": "Playwright 仓库页"
+    }
+  ],
+  "flow": [
+    {
+      "index": 0,
+      "action": "navigate",
+      "target": "",
+      "url": "https://github.com/",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 53863,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/"
+      },
+      "html": {
+        "chars": 574927,
+        "o200k": 216594,
+        "cl100k": 215830
+      },
+      "inner_text": {
+        "chars": 3664,
+        "o200k": 935,
+        "cl100k": 924
+      },
+      "snapshot_delta": {
+        "chars": 6088,
+        "o200k": 1755,
+        "cl100k": 1609
+      },
+      "snapshot_full": {
+        "chars": 6139,
+        "o200k": 1763,
+        "cl100k": 1619
+      }
+    },
+    {
+      "index": 1,
+      "action": "wait",
+      "target": "GitHub",
+      "url": "https://github.com/",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 67019,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/"
+      },
+      "html": {
+        "chars": 575687,
+        "o200k": 216818,
+        "cl100k": 216055
+      },
+      "inner_text": {
+        "chars": 3682,
+        "o200k": 942,
+        "cl100k": 931
+      },
+      "snapshot_delta": {
+        "chars": 328,
+        "o200k": 114,
+        "cl100k": 112
+      },
+      "snapshot_full": {
+        "chars": 6368,
+        "o200k": 1827,
+        "cl100k": 1675
+      }
+    },
+    {
+      "index": 2,
+      "action": "navigate",
+      "target": "",
+      "url": "https://github.com/features",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 44007,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/features"
+      },
+      "html": {
+        "chars": 368667,
+        "o200k": 128948,
+        "cl100k": 129444
+      },
+      "inner_text": {
+        "chars": 4434,
+        "o200k": 975,
+        "cl100k": 956
+      },
+      "snapshot_delta": {
+        "chars": 5427,
+        "o200k": 1559,
+        "cl100k": 1392
+      },
+      "snapshot_full": {
+        "chars": 5482,
+        "o200k": 1568,
+        "cl100k": 1403
+      }
+    },
+    {
+      "index": 3,
+      "action": "wait",
+      "target": "Features",
+      "url": "https://github.com/features",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 45898,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/features"
+      },
+      "html": {
+        "chars": 369679,
+        "o200k": 129556,
+        "cl100k": 130052
+      },
+      "inner_text": {
+        "chars": 4434,
+        "o200k": 975,
+        "cl100k": 956
+      },
+      "snapshot_delta": {
+        "chars": 119,
+        "o200k": 56,
+        "cl100k": 64
+      },
+      "snapshot_full": {
+        "chars": 5482,
+        "o200k": 1568,
+        "cl100k": 1403
+      }
+    },
+    {
+      "index": 4,
+      "action": "navigate",
+      "target": "",
+      "url": "https://github.com/pricing",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 103492,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/pricing"
+      },
+      "html": {
+        "chars": 1014431,
+        "o200k": 344300,
+        "cl100k": 345387
+      },
+      "inner_text": {
+        "chars": 12181,
+        "o200k": 2661,
+        "cl100k": 2674
+      },
+      "snapshot_delta": {
+        "chars": 11780,
+        "o200k": 3001,
+        "cl100k": 2720
+      },
+      "snapshot_full": {
+        "chars": 11855,
+        "o200k": 3001,
+        "cl100k": 2722
+      }
+    },
+    {
+      "index": 5,
+      "action": "wait",
+      "target": "Pricing",
+      "url": "https://github.com/pricing",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 103492,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/pricing"
+      },
+      "html": {
+        "chars": 1014671,
+        "o200k": 344369,
+        "cl100k": 345457
+      },
+      "inner_text": {
+        "chars": 12181,
+        "o200k": 2661,
+        "cl100k": 2674
+      },
+      "snapshot_delta": {
+        "chars": 127,
+        "o200k": 59,
+        "cl100k": 67
+      },
+      "snapshot_full": {
+        "chars": 11855,
+        "o200k": 3001,
+        "cl100k": 2722
+      }
+    },
+    {
+      "index": 6,
+      "action": "navigate",
+      "target": "",
+      "url": "https://github.com/microsoft/playwright",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 138079,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/microsoft/playwright"
+      },
+      "html": {
+        "chars": 460696,
+        "o200k": 179245,
+        "cl100k": 178981
+      },
+      "inner_text": {
+        "chars": 10707,
+        "o200k": 2536,
+        "cl100k": 2533
+      },
+      "snapshot_delta": {
+        "chars": 12497,
+        "o200k": 3730,
+        "cl100k": 3438
+      },
+      "snapshot_full": {
+        "chars": 12547,
+        "o200k": 3745,
+        "cl100k": 3455
+      }
+    },
+    {
+      "index": 7,
+      "action": "wait",
+      "target": "Playwright",
+      "url": "https://github.com/microsoft/playwright",
+      "screenshot": {
+        "width": 1200,
+        "height": 1279,
+        "bytes": 146348,
+        "openai_vision_tokens": 765,
+        "claude_vision_tokens": 2047,
+        "url": "https://github.com/microsoft/playwright"
+      },
+      "html": {
+        "chars": 486464,
+        "o200k": 187886,
+        "cl100k": 187730
+      },
+      "inner_text": {
+        "chars": 11045,
+        "o200k": 2675,
+        "cl100k": 2669
+      },
+      "snapshot_delta": {
+        "chars": 2206,
+        "o200k": 870,
+        "cl100k": 864
+      },
+      "snapshot_full": {
+        "chars": 14476,
+        "o200k": 4467,
+        "cl100k": 4107
+      }
+    }
+  ],
+  "oneshot_rest": {
+    "success": true,
+    "final_compact": {
+      "o200k": 3730,
+      "cl100k": 3438
+    },
+    "trace": {
+      "o200k": 376,
+      "cl100k": 388
+    },
+    "elapsed_ms": 5580,
+    "chars": 12497
+  }
+}

@@ -63,9 +63,16 @@ var globalCompiler = NewCompiler()
 
 // runGoal 编译目标并执行，返回给 agent 的可读结果。
 func runGoal(req GoalRequest, eng *Engine) (string, bool) {
+	out, _, _, isErr := runGoalFull(req, eng)
+	return out, isErr
+}
+
+// runGoalFull 与 runGoal 相同，另外返回编译结果与任务结果，供 MCP structuredContent 复用，
+// 避免为构造结构化数据重复编译/执行。
+func runGoalFull(req GoalRequest, eng *Engine) (string, CompiledGoal, TaskResult, bool) {
 	cg := globalCompiler.Compile(req)
 	if cg.Intent == "unknown" {
-		return "无法理解目标：" + redact(cg.Explanation, collectSecrets(req)), true
+		return "无法理解目标：" + redact(cg.Explanation, collectSecrets(req)), cg, TaskResult{}, true
 	}
 	res := eng.Execute(cg.Task)
 	secrets := append(collectSecrets(req), collectTaskSecrets(cg.Task)...)
@@ -88,7 +95,7 @@ func runGoal(req GoalRequest, eng *Engine) (string, bool) {
 			}
 		}
 	}
-	return redact(out.String(), secrets), !res.Success
+	return redact(out.String(), secrets), cg, res, !res.Success
 }
 
 func (c *Compiler) load() {

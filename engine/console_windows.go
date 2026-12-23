@@ -5,7 +5,6 @@ package main
 import (
 	"log"
 	"os"
-	"path/filepath"
 	"syscall"
 	"unsafe"
 )
@@ -47,19 +46,19 @@ func detachOwnConsole(redirectToLog bool) {
 	procFreeConsole.Call()
 }
 
-// redirectStdioToLog 把标准输出/错误与 log 包指向 ~/.sight-browse/logs/engine.log。
+// redirectStdioToLog 把标准输出/错误与 log 包指向统一日志 engine.log。
 // 脱离控制台后没有终端可看，日志是唯一的排查线索。
 func redirectStdioToLog() {
-	dir := filepath.Join(configDir(), "logs")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(logDir(), 0700); err != nil {
 		return
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "engine.log"),
-		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := os.OpenFile(logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return
 	}
 	os.Stdout = f
 	os.Stderr = f
 	log.SetOutput(f)
+	// logf 自己会写统一日志，标记后不再重复写 stderr（同一文件）造成每行出现两次。
+	stderrPointsToLog.Store(true)
 }

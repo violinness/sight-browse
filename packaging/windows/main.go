@@ -74,6 +74,31 @@ func psQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
+// writePayload 安全地覆盖可能正在运行的可执行文件：
+// 先写临时文件，直接替换失败（旧进程占用）时把旧文件改名让位，再放置新文件。
+// Windows 允许重命名正在运行的 exe，但不允许覆盖/删除它。
+func writePayload(dst string, data []byte) error {
+	tmp := dst + ".new"
+	if err := os.WriteFile(tmp, data, 0755); err != nil {
+		return err
+	}
+	_ = os.Remove(dst + ".old") // 上次安装遗留（旧进程退出后才可删除），尽力清理
+	if err := os.Rename(tmp, dst); err == nil {
+		return nil
+	}
+	old := dst + ".old"
+	if err := os.Rename(dst, old); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("无法替换 %s（请先关闭正在运行的 Sight Browse 再安装）: %w", filepath.Base(dst), err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Rename(old, dst) // 回滚，避免安装目录缺文件
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func runPowerShell(script string) error {
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -105,12 +130,12 @@ func main() {
 		return
 	}
 	exe := filepath.Join(destDir, "sight-browse.exe")
-	if err := os.WriteFile(exe, payload, 0755); err != nil {
+	if err := writePayload(exe, payload); err != nil {
 		fail(title, err)
 		return
 	}
 	guiExe := filepath.Join(destDir, "Sight Browse.exe")
-	if err := os.WriteFile(guiExe, guiPayload, 0755); err != nil {
+	if err := writePayload(guiExe, guiPayload); err != nil {
 		fail(title, err)
 		return
 	}
@@ -120,9 +145,11 @@ func main() {
 $d = %s
 $gui = %s
 $p = [Environment]::GetEnvironmentVariable('Path','User')
-if ($p -notlike "*$d*") {
-  $sep = if ($p.EndsWith(';')) { '' } else { ';' }
-  [Environment]::SetEnvironmentVariable('Path', $p + $sep + $d, 'User')
+if (-not $p) { $p = '' }
+$entries = @($p.Split(';') | Where-Object { $_ -ne '' })
+if ($entries -notcontains $d) {
+  $entries = $entries + $d
+  [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'User')
 }
 $ws = New-Object -ComObject WScript.Shell
 foreach ($folder in @('Desktop','Programs')) {
@@ -143,10 +170,14 @@ foreach ($folder in @('Desktop','Programs')) {
 		return
 	}
 
-	// 执行 install：注册 MCP + 下载浏览器运行时；用 WinForms 进度条提示用户等待
+	// 执行 install：注册 MCP + 下载浏览器运行时；用 WinForms 进度条提示用户等待。
+	// install 的输出重定向到日志：失败时把最后几行带回错误框，而不是只说「初始化失败」。
 	initPS := fmt.Sprintf(`
 Add-Type -AssemblyName System.Windows.Forms
-$p = Start-Process -FilePath %s -ArgumentList 'install' -PassThru -WindowStyle Hidden
+$log = Join-Path $env:TEMP 'sight-browse-install.log'
+$errLog = "$log.err"
+Remove-Item $log,$errLog -ErrorAction SilentlyContinue
+$p = Start-Process -FilePath %s -ArgumentList 'install' -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $errLog
 $f = New-Object System.Windows.Forms.Form
 $f.Text = 'Sight Browse 正在安装'
 $f.StartPosition = 'CenterScreen'
@@ -168,6 +199,12 @@ while (-not $p.HasExited) {
   Start-Sleep -Milliseconds 120
 }
 $f.Close()
+if ($p.ExitCode -ne 0) {
+  Write-Output "install 退出码: $($p.ExitCode)"
+  foreach ($f2 in @($log,$errLog)) {
+    if (Test-Path $f2) { Get-Content $f2 -Tail 15 }
+  }
+}
 exit $p.ExitCode
 `, psQuote(exe))
 	if err := runPowerShell(initPS); err != nil {

@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.7">★ Public Release v1.4.7 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.8">★ Public Release v1.4.8 · 2026.12.23 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
@@ -51,17 +51,17 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.4.7-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.4.7-setup.exe` (Windows) | Installs the app, CLI and MCP registration; all platforms default to branded Chromium with the project icon and a Bing start page |
-| **One Skill** | `sight-browse-1.4.7-skill.zip` | Unzip and give to your Agent so it can call the local browser |
+| **Installer** (pick one) | `sight-browse-1.4.8-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.4.8-setup.exe` (Windows) | Installs the app, CLI and MCP registration; all platforms default to branded Chromium with the project icon and a Bing start page |
+| **One Skill** | `sight-browse-1.4.8-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
 1. Install the package (macOS: run `.pkg` for an automatic install to `/Applications` + `/usr/local/bin`; Windows: run `.exe`). All platforms default to branded Chromium (Dock/taskbar show the Sight Browse project icon; start page is Bing, reachable in China and abroad). Missing browser runtimes are downloaded on first launch (with automatic mirror fallback); force a specific engine with `BF_BROWSER=edge` or `BF_BROWSER=chromium`.
-2. Give `sight-browse-1.4.7-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
+2. Give `sight-browse-1.4.8-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
 3. Double-click **Sight Browse** to open a normal Sight Browse window with the project icon and Bing start page with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 
 > macOS ad-hoc builds are not notarized: if prompted "developer cannot be verified", right-click → **Open**.
 > You can also export the exact bundled Skill anytime with `sight-browse skill [directory]`.
 
-**Linux:** grab `sight-browse-1.4.7-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
+**Linux:** grab `sight-browse-1.4.8-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
 
 ---
 
@@ -69,7 +69,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 ### A. Skill (simplest)
 
-Install `sight-browse-1.4.7-skill.zip` into the Agent's skills directory, then:
+Install `sight-browse-1.4.8-skill.zip` into the Agent's skills directory, then:
 
 ```bash
 python3 scripts/sight.py goal "Search for MacBook and list prices"
@@ -92,7 +92,7 @@ The script auto-detects the local binary; no MCP configuration needed. Supports 
 }
 ```
 
-MCP clients negotiating protocol `2025-06-18` or newer also receive `structuredContent` (`{ok, tool, data}` / `{ok:false, error:{code, message}}`); older `2024-11-05` clients keep receiving plain text only.
+MCP clients negotiating protocol `2025-06-18` or newer also receive `structuredContent` (`{ok, tool, data}` / `{ok:false, error:{code, message}}`); in that mode `content` is only a one-line summary so the snapshot is never sent twice (pass `verbose: true` for full step traces, or `BF_MCP_DUAL=1` to restore dual output). Older `2024-11-05` clients keep receiving plain text only.
 
 | Tool | Purpose |
 |---|---|
@@ -179,6 +179,8 @@ sight-browse skill [dir]        Export the bundled Skill for an Agent
 sight-browse init [--force]     Download browser and driver
 sight-browse update [--force]   Update / repair runtime to the pinned version
 sight-browse status             Show version, readiness and cache size
+sight-browse doctor             One-shot self-check: runtime, port, token, trust, logs, MCP
+sight-browse logs [lines]       Show the unified log (~/.sight-browse/logs/engine.log)
 sight-browse setup              Register MCP clients automatically
 sight-browse login <url> [p]    Headed login and save profile
 sight-browse allow <domain>...  Grant per-site consent
@@ -186,10 +188,13 @@ sight-browse deny <domain>...   Explicitly deny a domain
 sight-browse unallow <domain>... Revoke a grant / denial
 sight-browse approve [once|always] Approve a pending sensitive action
 sight-browse reject             Reject a pending sensitive action
+sight-browse approvals          List long-term approved sensitive actions
+sight-browse unapprove <domain> [type] Revoke a long-term approval
 sight-browse trust              Show trust and compliance policy
 sight-browse goal "<goal>"      Compile and run a one-sentence goal
 sight-browse serve              REST API only (default 18764)
 sight-browse port [n]           Show / set the resident port (default 18764)
+sight-browse start [url]        Show / set the start page (default restores)
 sight-browse token              Print the local REST token
 sight-browse instance           Show the single running instance and its URL
 sight-browse quit               Close the running instance (browser window + service)
@@ -197,11 +202,11 @@ sight-browse mcp                MCP server (stdio)
 sight-browse version            Print version
 ```
 
-**No custom start page, dashboard or demo site is bundled** — the default window starts at Bing (reachable in China and abroad, not a self-written page). Only the approval page remains for sensitive actions.
+**No dashboard or demo site is bundled** — the default window starts at Bing (reachable in China and abroad, not a self-written page), configurable with `sight-browse start <url>`. Only the approval page and the domain-consent page remain.
 
 **Security by default.** The REST server binds `127.0.0.1` only, requires a per-install random local token on every `/api` call, and disables wildcard CORS. Arbitrary-JS evaluation is off unless you explicitly opt in. Navigation is checked at the request layer (covers redirects, link clicks and new tabs), not just at the initial URL. Credentials are redacted from every response and never persisted.
 
-**The browser is always headed** — you see the real window open, click and type, and it stays open after a task finishes. No headless mode. Only one resident instance is allowed: launching `desktop`/`serve` twice reuses the existing window instead of opening another or grabbing a port. The page viewport follows the real window size, and branded Chromium is the default on all platforms and uses the project icon in the Dock/taskbar (`BF_BROWSER=edge` switches to system Microsoft Edge and its icon). The port is configurable via `sight-browse port <n>` or `~/.sight-browse/config.json` (default 18764, deliberately avoiding 8080); `BF_PORT` overrides temporarily. Common env vars: `BF_PORT`, `BF_PROFILE`, `BF_BROWSER` (defaults to `chromium`; set to `edge` to switch to system Microsoft Edge).
+**The browser is always headed** — you see the real window open, click and type, and it stays open after a task finishes. No headless mode. Only one resident instance is allowed: launching `desktop`/`serve` twice reuses the existing window instead of opening another or grabbing a port. The page viewport follows the real window size, and branded Chromium is the default on all platforms and uses the project icon in the Dock/taskbar (`BF_BROWSER=edge` switches to system Microsoft Edge and its icon). The port is configurable via `sight-browse port <n>` or `~/.sight-browse/config.json` (default 18764, deliberately avoiding 8080); `BF_PORT` overrides temporarily. Common env vars: `BF_PORT`, `BF_START_PAGE`, `BF_PROFILE`, `BF_BROWSER` (defaults to `chromium`; set to `edge` to switch to system Microsoft Edge). Diagnostics go to `~/.sight-browse/logs/engine.log`; `sight-browse doctor` summarizes common problems with fixes.
 
 ---
 
@@ -221,7 +226,7 @@ sight-browse/
 ├── packaging/                  Native installers, icons and CI resources
 ├── skill/sight-browse/         Universal Agent Skill (SKILL.md + bridge script)
 ├── dist/                       Installers, Skill bundle, four-platform binaries
-├── web/                        Approval page assets only (serve mode)
+├── web/                        Approval and domain-consent page assets (serve mode)
 ├── LICENSE / CONTRIBUTING.md   License and rules
 ├── SUPPORT.md / SUPPORT.zh-CN.md  Help and FAQ
 └── DISTRIBUTION.md             Full user guide (中文)
@@ -235,7 +240,7 @@ GPT's browser Agent does not make bot detection disappear. It makes its identity
 
 | GPT's approach | sight-browse equivalent |
 |---|---|
-| `ChatGPT-User` UA / per-site consent | Real Chromium UA + `SightBrowse/1.2 (+authorized-agent)`; `sight-browse allow <domain>` run by the user |
+| `ChatGPT-User` UA / per-site consent | Real Chromium UA + `SightBrowse/1.2 (+authorized-agent)`; the user grants consent via the in-window consent page or `sight-browse allow <domain>` |
 | Respect `robots.txt`, rate limits | Pre-check `robots.txt` (product-specific group before `*`), 600 ms minimum step interval, step cap, one site at a time |
 | Human in the loop, never force through | Pause on CAPTCHA / 403 / 429 / challenge pages and hand the visible window back to you |
 

@@ -175,7 +175,7 @@ func agentSimpleTask(name, sid string, step map[string]interface{}) (map[string]
 	return agentTask(map[string]interface{}{
 		"task": name, "session_id": sid,
 		"steps":   []interface{}{step},
-		"options": map[string]interface{}{"compact_dom": true},
+		"options": InteractiveOptions(),
 	})
 }
 
@@ -416,9 +416,13 @@ func agentCmdInteractive(cmd string, args []string) {
 			return
 		}
 		final := jMap(res["final"])
+		text := "已打开: " + jStr(final, "url") + "\n精简结构:\n" + jStr(final, "compact_json")
+		if dt := jStr(res, "delta_text"); dt != "" {
+			text = "已打开: " + jStr(final, "url") + "\n" + dt
+		}
 		agentOut(map[string]interface{}{
 			"ok":   jBool(res, "success"),
-			"text": "已打开: " + jStr(final, "url") + "\n精简结构:\n" + jStr(final, "compact_json"),
+			"text": text,
 		})
 	case "snapshot":
 		delta := false
@@ -456,9 +460,13 @@ func agentCmdInteractive(cmd string, args []string) {
 			return
 		}
 		final := jMap(res["final"])
+		text := "已点击: " + arg(0) + " -> " + jStr(final, "url")
+		if dt := jStr(res, "delta_text"); dt != "" {
+			text += "\n" + dt
+		}
 		agentOut(map[string]interface{}{
 			"ok":   jBool(res, "success"),
-			"text": "已点击: " + arg(0) + " -> " + jStr(final, "url"),
+			"text": text,
 		})
 	case "input":
 		sid := firstNonEmpty(arg(2), "default")
@@ -467,7 +475,11 @@ func agentCmdInteractive(cmd string, args []string) {
 			agentFail(err.Error())
 			return
 		}
-		agentOut(map[string]interface{}{"ok": jBool(res, "success"), "text": "已输入: " + arg(0)})
+		text := "已输入: " + arg(0)
+		if dt := jStr(res, "delta_text"); dt != "" {
+			text += "\n" + dt
+		}
+		agentOut(map[string]interface{}{"ok": jBool(res, "success"), "text": text})
 	default:
 		atoi := func(s string) int {
 			n, _ := strconv.Atoi(strings.TrimSpace(s))

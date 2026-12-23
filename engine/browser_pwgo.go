@@ -37,6 +37,99 @@ type PwGoDriver struct {
 
 	sessionTabs   map[string]playwright.Page // 会话 -> 专属标签页
 	activeSession string                     // 最近一次激活的会话，用于页面切换时同步其标签绑定
+
+	// userPages 记录任务开始前已存在的用户标签页（copy-on-write 原子映射）：
+	// 任务期间新出现或被驱动操作的页面一律视为 Agent 页受导航守卫约束，
+	// 避免新标签/弹窗在 agentPage 切换前绕过守卫；用户原有标签不受拦截。
+	userPages atomic.Value // map[playwright.Page]struct{}
+
+	blockedMu  sync.Mutex
+	blockedNav string // 最近一次被导航守卫中止的地址
+}
+
+// usePage 切换当前活动页面，并把该页从用户页快照中移出、纳入导航守卫（调用方持有 d.mu）。
+func (d *PwGoDriver) usePage(p playwright.Page) {
+	d.page = p
+	d.markGuarded(p)
+}
+
+// markGuarded 把页面从“用户标签页”快照中移除（copy-on-write，可在守卫回调中无锁读取）。
+func (d *PwGoDriver) markGuarded(p playwright.Page) {
+	if p == nil {
+		return
+	}
+	v := d.userPages.Load()
+	m, _ := v.(map[playwright.Page]struct{})
+	if m == nil {
+		return
+	}
+	if _, ok := m[p]; !ok {
+		return
+	}
+	cp := make(map[playwright.Page]struct{}, len(m))
+	for k := range m {
+		if k != p {
+			cp[k] = struct{}{}
+		}
+	}
+	d.userPages.Store(cp)
+}
+
+// isGuardedPage 判断页面是否受导航守卫约束：只有任务开始前存在且未被驱动操作的用户标签页免检。
+func (d *PwGoDriver) isGuardedPage(p playwright.Page) bool {
+	if p == nil {
+		return true
+	}
+	v := d.userPages.Load()
+	if v == nil {
+		return true
+	}
+	m, _ := v.(map[playwright.Page]struct{})
+	if _, isUser := m[p]; isUser {
+		return false
+	}
+	return true
+}
+
+// BeginAgentScope 在任务开始时快照已存在的标签页为用户页（由执行器调用）。
+func (d *PwGoDriver) BeginAgentScope() {
+	m := map[playwright.Page]struct{}{}
+	d.mu.Lock()
+	if d.context != nil {
+		for _, p := range d.context.Pages() {
+			if p != nil {
+				m[p] = struct{}{}
+			}
+		}
+	}
+	d.mu.Unlock()
+	d.userPages.Store(m)
+}
+
+// EndAgentScope 结束任务作用域：清空用户页快照。
+func (d *PwGoDriver) EndAgentScope() {
+	d.userPages.Store(map[playwright.Page]struct{}{})
+}
+
+// noteBlockedNavigation 记录被导航守卫中止的地址（由请求回调调用）。
+func (d *PwGoDriver) noteBlockedNavigation(url string) {
+	d.blockedMu.Lock()
+	d.blockedNav = url
+	d.blockedMu.Unlock()
+}
+
+// TakeBlockedNavigation 取出并清除最近一次被拦截的导航地址。
+func (d *PwGoDriver) TakeBlockedNavigation() string {
+	d.blockedMu.Lock()
+	defer d.blockedMu.Unlock()
+	u := d.blockedNav
+	d.blockedNav = ""
+	return u
+}
+
+// navGuardHooks 返回当前驱动对应的导航守卫回调。
+func (d *PwGoDriver) navGuardHooks() navGuardHooks {
+	return navGuardHooks{IsGuardedPage: d.isGuardedPage, OnBlocked: d.noteBlockedNavigation}
 }
 
 // bindActivePageLocked 让当前活动会话跟随新的活动页面（点击开新标签、切换/关闭标签后）。
@@ -66,13 +159,14 @@ func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {
 	}
 	if p, ok := d.sessionTabs[key]; ok {
 		_ = p.BringToFront()
-		d.page = p
+		d.usePage(p)
 		d.activeSession = key
 		return d.buildPageFrom(p)
 	}
 	if len(d.sessionTabs) == 0 && d.page != nil && !d.page.IsClosed() {
 		d.sessionTabs[key] = d.page
 		d.activeSession = key
+		d.markGuarded(d.page) // 首个会话复用当前标签时，它从用户页转为 Agent 受控页
 		return d.buildPageFrom(d.page)
 	}
 	p, err := d.context.NewPage()
@@ -82,7 +176,7 @@ func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {
 	d.installDialogHandler(p)
 	d.sessionTabs[key] = p
 	_ = p.BringToFront()
-	d.page = p
+	d.usePage(p)
 	d.activeSession = key
 	return &Page{}, nil
 }
@@ -204,11 +298,12 @@ func (d *PwGoDriver) EnsureStarted() error {
 		// 2) 像普通浏览器一样保留 Cookie / 登录态 / 历史记录，下次打开继续使用。
 		// 默认品牌化 Chromium（项目图标 + Bing 启动页）；显式 BF_BROWSER=edge 时用系统 Edge。
 		if engineKind == "msedge" {
-			ctx, page, err := launchEdgePersistent(pw)
+			ctx, page, err := launchEdgePersistent(pw, d.navGuardHooks())
 			if err == nil {
 				d.startNetworkCapture(ctx)
 				d.installDialogHandler(page)
-				d.pw, d.context, d.page, d.started = pw, ctx, page, true
+				d.pw, d.context, d.started = pw, ctx, true
+				d.usePage(page)
 				return nil
 			}
 			fmt.Fprintln(os.Stderr, "Edge 内核启动失败，回退到内置 Chromium:", err)
@@ -235,10 +330,11 @@ func (d *PwGoDriver) EnsureStarted() error {
 			// Chromium 不可用（未下载/被清理/启动失败）时，若本机有 Edge 且用户未强制 chromium，自动回退 Edge。
 			if !browserForcedChromium() && edgeAvailable() {
 				fmt.Fprintln(os.Stderr, "Chromium 内核启动失败，自动回退到系统 Edge:", err)
-				if ectx, epage, eerr := launchEdgePersistent(pw); eerr == nil {
+				if ectx, epage, eerr := launchEdgePersistent(pw, d.navGuardHooks()); eerr == nil {
 					d.startNetworkCapture(ectx)
 					d.installDialogHandler(epage)
-					d.pw, d.context, d.page, d.started = pw, ectx, epage, true
+					d.pw, d.context, d.started = pw, ectx, true
+					d.usePage(epage)
 					return nil
 				} else {
 					fmt.Fprintln(os.Stderr, "Edge 回退也失败:", eerr)
@@ -247,17 +343,18 @@ func (d *PwGoDriver) EnsureStarted() error {
 			pw.Stop()
 			return fmt.Errorf("启动 Chromium: %w (可先运行 sight-browse init 下载浏览器)", err)
 		}
-		page, err := prepareInitialBrowserPage(ctx, initialPageURL(engineKind))
+		page, err := prepareInitialBrowserPage(ctx, resolveStartPage(engineKind))
 		if err != nil {
 			ctx.Close()
 			pw.Stop()
 			return err
 		}
 		// 导航请求层前置拦截：初始新标签页加载后再挂载。
-		installNavigationGuard(ctx)
+		installNavigationGuard(ctx, d.navGuardHooks())
 		d.startNetworkCapture(ctx)
 		d.installDialogHandler(page)
-		d.pw, d.context, d.page, d.started = pw, ctx, page, true
+		d.pw, d.context, d.started = pw, ctx, true
+		d.usePage(page)
 		return nil
 	}
 
@@ -311,7 +408,7 @@ func (d *PwGoDriver) EnsureStarted() error {
 		return err
 	}
 	// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
-	installNavigationGuard(ctx)
+	installNavigationGuard(ctx, d.navGuardHooks())
 	d.startNetworkCapture(ctx)
 	page, err := ctx.NewPage()
 	if err != nil {
@@ -322,13 +419,14 @@ func (d *PwGoDriver) EnsureStarted() error {
 	}
 	// 无痕上下文里内置新标签页不可用；保留 about:blank，不额外注入自定义起始页。
 	d.installDialogHandler(page)
-	d.pw, d.context, d.page, d.started = pw, ctx, page, true
+	d.pw, d.context, d.started = pw, ctx, true
+	d.usePage(page)
 	return nil
 }
 
 // launchEdgePersistent 用系统 Microsoft Edge 内核启动持久化有头窗口，
 // 并打开 Edge 自己的默认新标签页（按地区自动切换到 Bing/MSN 本地页面）。
-func launchEdgePersistent(pw *playwright.Playwright) (playwright.BrowserContext, playwright.Page, error) {
+func launchEdgePersistent(pw *playwright.Playwright, hooks navGuardHooks) (playwright.BrowserContext, playwright.Page, error) {
 	dataDir := filepath.Join(configDir(), "msedge-profile")
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return nil, nil, err
@@ -350,14 +448,14 @@ func launchEdgePersistent(pw *playwright.Playwright) (playwright.BrowserContext,
 	if err != nil {
 		return nil, nil, err
 	}
-	page, err := prepareInitialBrowserPage(ctx, initialPageURL("msedge"))
+	page, err := prepareInitialBrowserPage(ctx, resolveStartPage("msedge"))
 	if err != nil {
 		ctx.Close()
 		return nil, nil, err
 	}
 	// Edge 的默认新标签页按地区自动跳转（国内为 ntp.msn.cn / Bing；海外为对应地区 MSN），
 	// 因此把导航守卫放在默认页加载之后挂载；后续 Agent 导航仍受逐站授权保护。
-	installNavigationGuard(ctx)
+	installNavigationGuard(ctx, hooks)
 	return ctx, page, nil
 }
 
@@ -602,6 +700,14 @@ func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	if err := loc.Fill(value); err != nil {
 		return err
 	}
+	// 受控表单（Vue/React/antd 等）有的只在 change 或失焦时同步模型：
+	// Fill 只保证 input 事件，这里补发 change 并移出焦点，
+	// 避免「DOM 里已有值、前端表单模型仍为空」，导致必填校验报错或被误判为验证码挑战页。
+	// 不主动 blur：保持焦点和联想下拉（自动补全/下拉候选下一步还要点击），
+	// 也避免手动 change 与 blur 原生 change 双触发。
+	_, _ = loc.Evaluate(`el => {
+		el.dispatchEvent(new Event('change', {bubbles: true}));
+	}`, nil)
 	node.Text = value
 	return nil
 }
@@ -747,20 +853,21 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 	if err := loc.Click(); err != nil {
 		return nil, err
 	}
+	// 点击可能打开新标签/弹窗：先立即跟随后者，再做加载等待。
+	// 这样等待作用于正确的页面，导航守卫也在弹窗首次导航前就把作用域切到新页面。
+	if pages := d.context.Pages(); len(pages) > before {
+		if np := pages[len(pages)-1]; !np.IsClosed() {
+			_ = np.BringToFront()
+			d.usePage(np)
+			d.installDialogHandler(np)
+			d.bindActivePageLocked(np)
+		}
+	}
 	// 智能等待：有导航时等新文档加载，SPA 时等网络安静一小段时间，避免读到半渲染的 DOM。
 	_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
 		State: playwright.LoadStateDomcontentloaded, Timeout: playwright.Float(2000)})
 	_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
 		State: playwright.LoadStateNetworkidle, Timeout: playwright.Float(800)})
-	// 点击可能打开新标签/弹窗：跟随后者，否则后续步骤会继续操作旧页面。
-	if pages := d.context.Pages(); len(pages) > before {
-		if np := pages[len(pages)-1]; !np.IsClosed() {
-			_ = np.BringToFront()
-			d.page = np
-			d.installDialogHandler(np)
-			d.bindActivePageLocked(np)
-		}
-	}
 	return d.buildPage()
 }
 

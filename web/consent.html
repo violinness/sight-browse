@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sight Browse</title>
+<link rel="icon" type="image/png" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<style>
+  .wrap{max-width:560px;margin:8vh auto 40px;padding:0 22px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px}
+  .badge{display:inline-block;background:var(--status-warning-surface,#3a2b12);color:var(--status-warning,#fbbf24);
+    padding:4px 10px;border-radius:20px;font-size:12px;margin-bottom:14px}
+  h1{margin:0 0 12px;font-size:20px;font-weight:500}
+  .detail{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+  .row{margin:6px 0;color:var(--muted);font-size:13px;word-break:break-all}
+  .row b{color:var(--text);font-weight:500}
+  .btns{display:flex;gap:10px;flex-wrap:wrap}
+  button{border-radius:9px;padding:10px 16px;cursor:pointer;font-size:13px;border:1px solid var(--line)}
+  .primary{background:var(--accent-dim);color:var(--accent);border-color:#164e63}
+  .always{background:var(--green-dim);color:var(--green);border-color:#155e4a}
+  .danger{background:var(--red-dim);color:var(--red);border-color:#6b2733}
+  .msg{margin-top:16px;color:var(--muted);font-size:12px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="badge" id="badge"></div>
+    <h1 id="title"></h1>
+    <div class="detail" id="info"></div>
+    <div class="btns" id="btns" style="display:none">
+      <button class="primary" id="b-once" onclick="decide('once')"></button>
+      <button class="always" id="b-always" onclick="decide('always')"></button>
+      <button class="danger" id="b-reject" onclick="decide('reject')"></button>
+    </div>
+    <div class="msg" id="msg"></div>
+  </div>
+</div>
+<script>
+// 界面语言跟随浏览器/系统语言：中文环境显示中文，其余显示英文。
+const EN = !String(navigator.language || 'zh').toLowerCase().startsWith('zh');
+document.documentElement.lang = EN ? 'en' : 'zh-CN';
+const T = EN ? {
+  pageTitle: 'Sight Browse · Domain access',
+  badge: 'Needs your permission',
+  title: 'The agent wants to visit a new domain',
+  loading: 'Reading the pending request…',
+  none: 'No domain is waiting for permission. This window will close automatically.',
+  domain: 'Domain', reason: 'Why', time: 'Requested',
+  once: 'Allow once', always: 'Always allow this domain', reject: 'Deny',
+  msg: 'The task is paused until you choose. “Allow once” lasts for the current task only; “Always allow” is saved to <code>trust.json</code> and can be revoked with <code>sight-browse deny &lt;domain&gt;</code>.',
+  recorded: 'Decision recorded. The task continues.',
+  failed: 'Failed: ',
+  requestFailed: 'Request failed: ',
+  readFailed: 'Cannot read permission state: ',
+} : {
+  pageTitle: 'Sight Browse · 域名授权',
+  badge: '需要你的授权',
+  title: 'Agent 想访问一个新域名',
+  loading: '正在读取待授权请求…',
+  none: '当前无待授权域名，本窗口将自动关闭。',
+  domain: '域名', reason: '原因', time: '请求时间',
+  once: '仅本次允许', always: '始终允许该域名', reject: '拒绝',
+  msg: '在你选择前，任务已暂停，不会访问该域名。“仅本次允许”只在当前任务内有效，任务结束即回收；“始终允许”会写入 <code>trust.json</code>，可随时用 <code>sight-browse deny &lt;域名&gt;</code> 撤销。',
+  recorded: '已记录你的决定，任务继续执行。',
+  failed: '操作失败: ',
+  requestFailed: '提交失败: ',
+  readFailed: '无法读取授权状态: ',
+};
+function applyStatic(){
+  document.title = T.pageTitle;
+  document.getElementById('badge').textContent = T.badge;
+  document.getElementById('title').textContent = T.title;
+  document.getElementById('b-once').textContent = T.once;
+  document.getElementById('b-always').textContent = T.always;
+  document.getElementById('b-reject').textContent = T.reject;
+  document.getElementById('msg').innerHTML = T.msg;
+  document.getElementById('info').textContent = T.loading;
+}
+let done = false;
+let reqID = '';
+// 授权专用令牌从 URL 片段读取（# 部分不会发送到服务器，也不会进入访问日志）。
+let SB_TOKEN = (location.hash.match(/token=([^&]+)/) || [])[1] || '';
+try { SB_TOKEN = decodeURIComponent(SB_TOKEN); } catch(e) { /* 保留原值 */ }
+const AUTH_HEADERS = SB_TOKEN ? {'Authorization': 'Bearer ' + SB_TOKEN} : {};
+async function poll(){
+  if(done) return;
+  try{
+    const r = await fetch('/api/consent', {headers: AUTH_HEADERS});
+    const d = await r.json();
+    if(!d.pending || !d.request){
+      document.getElementById('info').textContent = T.none;
+      done = true; setTimeout(()=>window.close(), 900); return;
+    }
+    const q = d.request;
+    reqID = q.id || '';
+    document.getElementById('info').innerHTML =
+      '<div class="row"><b>' + T.domain + ':</b> ' + esc(q.domain) + '</div>' +
+      '<div class="row"><b>' + T.reason + ':</b> ' + esc(q.reason) + '</div>' +
+      '<div class="row"><b>' + T.time + ':</b> ' + esc(q.created_at) + '</div>';
+    document.getElementById('btns').style.display = 'flex';
+  }catch(e){
+    document.getElementById('info').textContent = T.readFailed + e;
+  }
+  if(!done) setTimeout(poll, 700);
+}
+async function decide(decision){
+  try{
+    const r = await fetch('/api/consent', {
+      method:'POST', headers:Object.assign({'Content-Type':'application/json'}, AUTH_HEADERS),
+      body: JSON.stringify({decision, id: reqID})
+    });
+    let d;
+    try { d = await r.json(); } catch(e) { d = {ok:false, error:'HTTP ' + r.status}; }
+    document.getElementById('info').textContent = d.ok ? T.recorded : (T.failed + (d.error || JSON.stringify(d)));
+  }catch(e){
+    document.getElementById('info').textContent = T.requestFailed + e;
+  }
+  document.getElementById('btns').style.display = 'none';
+  done = true;
+  setTimeout(()=>window.close(), 900);
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+applyStatic();
+poll();
+</script>
+</body>
+</html>

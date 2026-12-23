@@ -42,6 +42,7 @@ func e2eServer(t *testing.T) *httptest.Server {
 <button onclick="document.getElementById('out').textContent='clicked-2'">重复按钮</button>
 <select id="sel"><option value="a">选项A</option><option value="b">选项B</option></select>
 <input type="checkbox" aria-label="同意条款">
+<input id="ctl" aria-label="受控输入" oninput="document.getElementById('out').textContent='input-'+this.value" onchange="document.getElementById('out').textContent='change-'+this.value">
 <button onclick="document.getElementById('out').textContent = confirm('确定删除?') ? 'accepted' : 'cancelled'">危险操作</button>
 <div id="out" role="status">初始</div>
 <iframe src="/frame"></iframe>
@@ -171,6 +172,12 @@ func TestRealBrowserEndToEnd(t *testing.T) {
 	if v := elementBy(t, run(Step{Action: "extract"}).Final, "搜索").Value; v != "hello" {
 		t.Fatalf("输入框值 = %q", v)
 	}
+	// 受控表单：input 之后必须补发 change 事件（Vue/React/antd 常在 change 时同步模型）。
+	ctl := elementBy(t, run(Step{Action: "extract"}).Final, "受控输入")
+	run(Step{Action: "input", Target: ctl.ID, Value: "abc"})
+	if got := statusName(run(Step{Action: "extract"}).Final); got != "change-abc" {
+		t.Fatalf("受控输入应触发 change 事件, status=%q", got)
+	}
 	sel := elementByRole(t, res.Final, "combobox")
 	run(Step{Action: "select", Target: sel.ID, Value: "b"})
 	if v := elementByRole(t, run(Step{Action: "extract"}).Final, "combobox").Value; v != "b" {
@@ -229,5 +236,63 @@ func TestRealBrowserEndToEnd(t *testing.T) {
 	}
 	if tabs, err := d.Tabs(); err != nil || len(tabs) < 2 {
 		t.Fatalf("应有至少 2 个标签页: %v %v", tabs, err)
+	}
+}
+
+// TestNavigationGuardScopesToAgentTab 验证任务期间的导航守卫作用域：
+// - 任务开始前已存在的用户标签页不受拦截；
+// - Agent 活动页与任务期间新出现的页面（弹窗/新标签）即使尚未切为活动页也受守卫约束。
+func TestNavigationGuardScopesToAgentTab(t *testing.T) {
+	requireE2E(t)
+	t.Setenv("BF_CONFIG_DIR", t.TempDir())
+	oldTrust := globalTrust
+	globalTrust = &TrustStore{config: defaultTrustConfig(), client: &http.Client{Timeout: 3 * time.Second}}
+	defer func() { globalTrust = oldTrust }()
+
+	d := &PwGoDriver{}
+	defer d.Close()
+	if err := d.EnsureStarted(); err != nil {
+		t.Skipf("无法启动浏览器: %v", err)
+	}
+	// 任务开始前用户已有的标签页：不受守卫约束。
+	userPage, err := d.context.NewPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer userPage.Close()
+
+	d.BeginAgentScope()
+	defer d.EndAgentScope()
+	agentNavigationActive.Store(true)
+	defer agentNavigationActive.Store(false)
+	// 当前页作为首个会话的 Agent 标签页，应被纳入受控范围。
+	if _, err := d.ActivateSessionTab("e2e"); err != nil {
+		t.Fatal(err)
+	}
+
+	// .invalid 是 RFC 2606 保留域名，保证不会被解析：能区分「被守卫拦截」与「网络失败」。
+	const target = "https://navguard-scope-test.invalid/"
+
+	// Agent 标签页：未授权导航被中止，并记录被拦截的地址（供授权页使用）。
+	_, _ = d.page.Goto(target)
+	if got := d.TakeBlockedNavigation(); !strings.Contains(got, "navguard-scope-test.invalid") {
+		t.Fatalf("Agent 标签页的未授权导航应被拦截并记录, got %q", got)
+	}
+
+	// 用户原有标签页：不受守卫约束（导航会真正发出，只是域名无法解析）。
+	_, _ = userPage.Goto(target)
+	if got := d.TakeBlockedNavigation(); got != "" {
+		t.Fatalf("用户原有标签页不应被守卫拦截, got %q", got)
+	}
+
+	// 任务期间新打开的页面（模拟 Agent 触发的弹窗/新标签，未调用 usePage）：必须受控。
+	popup, err := d.context.NewPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer popup.Close()
+	_, _ = popup.Goto(target)
+	if got := d.TakeBlockedNavigation(); !strings.Contains(got, "navguard-scope-test.invalid") {
+		t.Fatalf("任务期间新出现的页面必须受守卫约束, got %q", got)
 	}
 }

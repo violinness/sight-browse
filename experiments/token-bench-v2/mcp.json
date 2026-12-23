@@ -1,0 +1,101 @@
+{
+  "legacy": {
+    "protocol": "2024-11-05",
+    "run_task": {
+      "is_error": false,
+      "chars": 12602,
+      "o200k": 3778,
+      "cl100k": 3493,
+      "has_structured": false,
+      "raw_payload": {
+        "o200k": 4122,
+        "cl100k": 4117
+      },
+      "head": "成功: true\n交互轮次: 8 → 1\nToken(估算): 58832 → 3380 (省 94%)\n最终页面: https://github.com/microsoft/playwright\n精简结果:\n{\"u\":\"https://github.com/microsoft/playwright\",\"f\":\"i,r,n,p,t,v,c\",\"e\":[[\"e1\",\"link\",\"Skip to content\"],[\"e2\",\"banner\",\"Navigation Menu Products Developers Businesses Resources Pricing Sign in Sign up\"],[\"e3\",\"heading\",\"Navigation Menu\"],[\"e4\",\"link\",\"Homepage\"],[\"e5\",\"navigation\",\"Global\"],[\"e"
+    },
+    "goal": {
+      "goal": "打开 https://github.com/microsoft/playwright 并读取内容",
+      "goal_tokens": {
+        "o200k": 13,
+        "cl100k": 15
+      },
+      "is_error": false,
+      "chars": 12729,
+      "o200k": 3834,
+      "cl100k": 3564,
+      "raw_payload": {
+        "o200k": 4183,
+        "cl100k": 4193
+      },
+      "head": "目标: 打开 https://github.com/microsoft/playwright 并读取内容\n意图: extract | 编译来源: playbook | 编译token=***\n引擎拆解: ♻️ 命中操作记忆，直接复用已验证的步骤（零编译 token）\n步骤: 2 步 | 成功: true | 最终页面: https://github.com/microsoft/playwright\ntoken=*** → 3191 (省 78%)\n精简结果:\n{\"u\":\"https://github.com/microsoft/playwright\",\"f\":\"i,r,n,p,t,v,c\",\"e\":[[\"e1\",\"link\",\"Skip to content\"],[\"e2\",\"banner\",\"Navigation Menu Products Developers Businesses R"
+    }
+  },
+  "modern": {
+    "protocol": "2025-06-18",
+    "run_task": {
+      "is_error": false,
+      "chars": 100,
+      "o200k": 24,
+      "cl100k": 25,
+      "has_structured": true,
+      "structured": {
+        "o200k": 3915,
+        "cl100k": 3618
+      },
+      "raw_payload": {
+        "o200k": 3958,
+        "cl100k": 3661
+      },
+      "head": "browse_run_task 完成: success=true, url=https://github.com/microsoft/playwright（详情见 structuredContent）"
+    },
+    "goal": {
+      "goal": "打开 https://github.com/microsoft/playwright 并读取内容",
+      "is_error": false,
+      "chars": 96,
+      "o200k": 23,
+      "cl100k": 24,
+      "has_structured": true,
+      "structured": {
+        "o200k": 3905,
+        "cl100k": 3618
+      },
+      "raw_payload": {
+        "o200k": 3947,
+        "cl100k": 3660
+      }
+    }
+  },
+  "dual": {
+    "protocol": "2025-06-18",
+    "run_task": {
+      "is_error": false,
+      "chars": 12602,
+      "o200k": 3778,
+      "cl100k": 3493,
+      "structured": {
+        "o200k": 4041,
+        "cl100k": 3756
+      },
+      "raw_payload": {
+        "o200k": 8165,
+        "cl100k": 7875
+      },
+      "head": "成功: true\n交互轮次: 8 → 1\nToken(估算): 58832 → 3380 (省 94%)\n最终页面: https://github.com/microsoft/playwright\n精简结果:\n{\"u\":\"https://github.com/microsoft/playwright\",\"f\":\"i,r,n,p,t,v,c\",\"e\":[[\"e1\",\"link\",\"Skip to c"
+    },
+    "goal": {
+      "goal": "打开 https://github.com/microsoft/playwright 并读取内容",
+      "is_error": false,
+      "chars": 12729,
+      "o200k": 3834,
+      "cl100k": 3564,
+      "structured": {
+        "o200k": 3935,
+        "cl100k": 3651
+      },
+      "raw_payload": {
+        "o200k": 8120,
+        "cl100k": 7846
+      }
+    }
+  }
+}

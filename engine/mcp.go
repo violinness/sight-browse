@@ -89,6 +89,7 @@ var mcpTools = []mcpTool{
 			"properties": map[string]interface{}{
 				"goal":       map[string]interface{}{"type": "string", "description": "自然语言目标，如 搜索 MacBook 并列出价格"},
 				"url":        map[string]interface{}{"type": "string", "description": "可选：起始URL，默认内置演示站"},
+				"verbose":    map[string]interface{}{"type": "boolean", "description": "可选：true 时 structuredContent 的步骤轨迹附带 detail/耗时/重试（默认精简，更省 token）"},
 				"session_id": map[string]interface{}{"type": "string", "description": "会话ID"},
 			},
 			"required": []string{"goal"},
@@ -118,6 +119,7 @@ var mcpTools = []mcpTool{
 					},
 				},
 				"session_id": map[string]interface{}{"type": "string", "description": "会话ID，跨调用保持页面与登录态"},
+				"verbose":    map[string]interface{}{"type": "boolean", "description": "可选：true 时 structuredContent 的步骤轨迹附带 detail/耗时/重试（默认精简，更省 token）"},
 				"async":      map[string]interface{}{"type": "boolean", "description": "true 时立即返回 task_id，任务在后台排队执行，用 browse_task_status 查询结果"},
 			},
 			"required": []string{"task", "steps"},
@@ -125,11 +127,12 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "browse_navigate",
-		Description: "打开一个 URL 并返回精简页面结构。",
+		Description: "打开一个 URL 并返回精简页面结构。默认相对上次观察只回元素级增量（换页/首次访问时回完整结构）；传 full=true 强制完整快照。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"url":        map[string]interface{}{"type": "string"},
+				"full":       map[string]interface{}{"type": "boolean", "description": "true 时强制返回完整快照（默认只回相对上次观察的增量）"},
 				"session_id": map[string]interface{}{"type": "string"},
 			},
 			"required": []string{"url"},
@@ -164,11 +167,12 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "browse_click",
-		Description: "按语义名称或快照引用点击按钮/链接。target 可以是元素名称（如 登录），也可以是快照里的引用（如 e12）。",
+		Description: "按语义名称或快照引用点击按钮/链接。target 可以是元素名称（如 登录），也可以是快照里的引用（如 e12）。默认只回相对上次观察的元素级增量（带新 ref）；full=true 强制完整快照。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"target":     map[string]interface{}{"type": "string", "description": "元素名称（如 登录）或快照引用（如 e12）"},
+				"full":       map[string]interface{}{"type": "boolean", "description": "true 时强制返回完整快照（默认只回相对上次观察的增量）"},
 				"session_id": map[string]interface{}{"type": "string"},
 			},
 			"required": []string{"target"},
@@ -176,12 +180,13 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "browse_input",
-		Description: "按语义名称或 placeholder 向输入框填值。",
+		Description: "按语义名称或 placeholder 向输入框填值。默认只回相对上次观察的元素级增量（带新 ref）；full=true 强制完整快照。",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"target":     map[string]interface{}{"type": "string", "description": "输入框名称或 placeholder"},
 				"value":      map[string]interface{}{"type": "string"},
+				"full":       map[string]interface{}{"type": "boolean", "description": "true 时强制返回完整快照（默认只回相对上次观察的增量）"},
 				"session_id": map[string]interface{}{"type": "string"},
 			},
 			"required": []string{"target", "value"},
@@ -259,6 +264,7 @@ var mcpTools = []mcpTool{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"task_id": map[string]interface{}{"type": "string", "description": "可选：只看某个任务"},
+				"verbose": map[string]interface{}{"type": "boolean", "description": "可选：true 时附带完整步骤 detail/耗时/重试（默认精简）"},
 			},
 		},
 	},
@@ -298,6 +304,38 @@ const (
 
 var mcpSupportedVersions = []string{mcpVersionStructured, "2025-03-26", mcpVersionLegacy}
 
+// mcpResources 暴露给 Agent 的 MCP 资源：内置 Skill 文档，
+// Agent 可直接读取与当前二进制版本匹配的最新用法，而不依赖磁盘上的副本。
+var mcpResources = []map[string]interface{}{
+	{
+		"uri":         "sight-browse://skill/SKILL.md",
+		"name":        "Sight Browse Skill",
+		"description": "sight-browse 完整使用说明：工具、动作、逐站授权、审批与任务队列语义",
+		"mimeType":    "text/markdown",
+	},
+}
+
+// readMCPResource 读取 sight-browse://skill/<path> 资源，内容来自二进制内嵌的 Skill 文件。
+func readMCPResource(uri string) (map[string]interface{}, error) {
+	const prefix = "sight-browse://skill/"
+	if !strings.HasPrefix(uri, prefix) {
+		return nil, fmt.Errorf("未知资源: %s", uri)
+	}
+	name := strings.TrimPrefix(uri, prefix)
+	// embed.FS 只接受合法的相对路径，自动拒绝 ../ 穿越。
+	b, err := skillFS.ReadFile("skillassets/" + name)
+	if err != nil {
+		return nil, fmt.Errorf("资源不存在: %s", uri)
+	}
+	mime := "text/markdown"
+	if strings.HasSuffix(name, ".py") {
+		mime = "text/x-python"
+	}
+	return map[string]interface{}{
+		"contents": []map[string]interface{}{{"uri": uri, "mimeType": mime, "text": string(b)}},
+	}, nil
+}
+
 // mcpNegotiatedVersion 是本次连接的协议版本（stdio 服务一个进程对应一个客户端）。
 var mcpNegotiatedVersion = mcpVersionLegacy
 
@@ -331,6 +369,64 @@ func mcpFailure(tool, code, message string) map[string]interface{} {
 		"ok": false, "tool": tool,
 		"error": map[string]interface{}{"code": code, "message": message},
 	}
+}
+
+// mcpDualPayload 为 true 时，新协议客户端仍收到完整 content 文本 + structuredContent（旧行为，约 2 倍 token）。
+// 默认只保留单份负载：structuredContent 放完整数据，content 只给一行摘要。
+func mcpDualPayload() bool {
+	return parseBoolValue(strings.TrimSpace(os.Getenv("BF_MCP_DUAL")))
+}
+
+// mcpBriefContent 构造新协议下的简短 content：保留图片等非文本块，文本只留一行结果摘要。
+func mcpBriefContent(tool string, content []map[string]interface{}, structured map[string]interface{}, isErr bool) []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(content))
+	for _, c := range content {
+		if t, _ := c["type"].(string); t != "" && t != "text" {
+			out = append(out, c)
+		}
+	}
+	out = append(out, map[string]interface{}{"type": "text", "text": mcpBriefText(tool, structured, isErr)})
+	return out
+}
+
+// mcpBriefText 生成一行摘要；完整结果在 structuredContent，这里不重复任何快照数据。
+func mcpBriefText(tool string, structured map[string]interface{}, isErr bool) string {
+	if isErr {
+		if e, ok := structured["error"].(map[string]interface{}); ok {
+			code, _ := e["code"].(string)
+			msg, _ := e["message"].(string)
+			if msg == "" {
+				msg = "工具执行失败"
+			}
+			if code != "" {
+				return fmt.Sprintf("失败[%s]: %s", code, msg)
+			}
+			return msg
+		}
+		return tool + " 执行失败"
+	}
+	if data, ok := structured["data"].(map[string]interface{}); ok {
+		if dm, ok := data["delta"].(map[string]interface{}); ok {
+			if sum, _ := dm["summary"].(string); sum != "" {
+				return fmt.Sprintf("%s 完成: %s（详情见 structuredContent）", tool, sum)
+			}
+		}
+		if okVal, ok := data["success"].(bool); ok {
+			if url, _ := data["url"].(string); url != "" {
+				return fmt.Sprintf("%s 完成: success=%v, url=%s（详情见 structuredContent）", tool, okVal, url)
+			}
+			return fmt.Sprintf("%s 完成: success=%v（详情见 structuredContent）", tool, okVal)
+		}
+		if url, _ := data["url"].(string); url != "" {
+			if _, hasCompact := data["compact"]; hasCompact {
+				if n, ok := data["count"].(float64); ok {
+					return fmt.Sprintf("%s 完成: %s（%d 个元素，详情见 structuredContent）", tool, url, int(n))
+				}
+			}
+			return fmt.Sprintf("%s 完成: %s（详情见 structuredContent）", tool, url)
+		}
+	}
+	return tool + " 完成（详情见 structuredContent）"
 }
 
 // mcpOutcome 是工具本地执行结果：text 给传统文本 content，data/code 给 structuredContent。
@@ -370,14 +466,32 @@ func handleMCP(req mcpRequest) mcpResponse {
 		mcpNegotiatedVersion = negotiateMCPVersion(p.ProtocolVersion)
 		base.Result = map[string]interface{}{
 			"protocolVersion": mcpNegotiatedVersion,
-			"capabilities":    map[string]interface{}{"tools": map[string]interface{}{}},
-			"serverInfo":      map[string]interface{}{"name": "sight-browse", "version": appVersion},
+			"capabilities": map[string]interface{}{
+				"tools":     map[string]interface{}{},
+				"resources": map[string]interface{}{},
+			},
+			"serverInfo": map[string]interface{}{"name": "sight-browse", "version": appVersion},
 		}
 	case "notifications/initialized":
 		// 无 id 通知，不返回响应（调用方会忽略）
 		base.Result = map[string]interface{}{}
 	case "tools/list":
 		base.Result = map[string]interface{}{"tools": mcpTools}
+	case "resources/list":
+		base.Result = map[string]interface{}{"resources": mcpResources}
+	case "resources/templates/list":
+		base.Result = map[string]interface{}{"resourceTemplates": []interface{}{}}
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		res, err := readMCPResource(p.URI)
+		if err != nil {
+			base.Error = &mcpError{Code: -32602, Message: err.Error()}
+		} else {
+			base.Result = res
+		}
 	case "tools/call":
 		var p struct {
 			Name      string                 `json:"name"`
@@ -411,6 +525,12 @@ func handleMCP(req mcpRequest) mcpResponse {
 				}
 			}
 			result["structuredContent"] = structured
+			// 新协议客户端已拿到完整的 structuredContent，content 只保留一行结果摘要
+			// （图片等非文本块原样保留），避免同一份快照在上下文里出现两次。
+			// 仅读 content 的新协议客户端可设 BF_MCP_DUAL=1 恢复旧的双份输出。
+			if !mcpDualPayload() && p.Name != "browse_screenshot" {
+				result["content"] = mcpBriefContent(p.Name, content, structured, isErr)
+			}
 		}
 		base.Result = result
 	default:
@@ -493,11 +613,19 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 		if req.Goal == "" {
 			return outcomeErr(codeInvalidArgument, "缺少 goal 参数")
 		}
-		out, isErr := runGoal(req, engine)
-		if isErr {
+		out, cg, res, isErr := runGoalFull(req, engine)
+		if cg.Intent == "unknown" {
 			return outcomeErr(classifyErrorCode(out), out)
 		}
-		return outcomeOK(out, map[string]interface{}{"summary": out})
+		data := goalStructured(req, cg, res, boolArg(args, "verbose"))
+		if isErr {
+			code := taskErrorCode(res)
+			if code == "" {
+				code = classifyErrorCode(out)
+			}
+			return mcpOutcome{text: out, isErr: true, code: code, data: data}
+		}
+		return outcomeOK(out, data)
 
 	case "browse_run_task":
 		stepsRaw, _ := json.Marshal(args["steps"])
@@ -517,6 +645,7 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 			)
 		}
 		res := engine.Execute(task)
+		verbose := boolArg(args, "verbose")
 		m := res.Metrics
 		out := fmt.Sprintf("成功: %v\n交互轮次: %d → 1\nToken(估算): %d → %d (省 %.0f%%)\n最终页面: %s\n精简结果:\n%s",
 			res.Success, m.TraditionalRounds, m.TraditionalTokens, m.EngineTokens, m.SavedPct,
@@ -527,15 +656,19 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 					out += fmt.Sprintf("\n失败步骤: %s %s - %s", s.Action, s.Target, s.Error)
 				}
 			}
-			return mcpOutcome{text: out, isErr: true, code: taskErrorCode(res), data: taskStructured(res)}
+			return mcpOutcome{text: out, isErr: true, code: taskErrorCode(res), data: taskStructuredDetail(res, verbose)}
 		}
-		return outcomeOK(out, taskStructured(res))
+		return outcomeOK(out, taskStructuredDetail(res, verbose))
 
 	case "browse_navigate":
 		url := strArg(args, "url")
 		task := Task{Name: "navigate", SessionID: sid,
-			Steps: []Step{{Action: "navigate", URL: url}}, Options: DefaultOptions()}
+			Steps: []Step{{Action: "navigate", URL: url}}, Options: InteractiveOptions()}
 		res := engine.Execute(task)
+		if res.Success && res.Delta != nil && !boolArg(args, "full") {
+			return outcomeOK("已打开: "+res.Final.URL+"\n"+res.DeltaText,
+				taskStructuredDelta(res, res.Delta, boolArg(args, "verbose")))
+		}
 		out := fmt.Sprintf("已打开: %s\n精简页面:\n%s", res.Final.URL, res.Final.CompactJSON)
 		return taskOutcome(appendFailure(out, res), res)
 
@@ -545,7 +678,7 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 			if !ok {
 				return outcomeErr(codeNoPage, "当前会话尚无页面，请先调用 browse_navigate")
 			}
-			data := map[string]interface{}{"url": snap.URL, "title": snap.Title, "delta": delta}
+			data := map[string]interface{}{"url": snap.URL, "title": snap.Title, "delta": deltaStructured(delta)}
 			return outcomeOK(formatSnapshotDelta(snap, delta), data)
 		}
 		snap, ok := engine.ObserveSnapshot(sid)
@@ -560,16 +693,24 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 
 	case "browse_click":
 		task := Task{Name: "click", SessionID: sid,
-			Steps: []Step{{Action: "click", Target: strArg(args, "target")}}, Options: DefaultOptions()}
+			Steps: []Step{{Action: "click", Target: strArg(args, "target")}}, Options: InteractiveOptions()}
 		res := engine.Execute(task)
+		if res.Success && res.Delta != nil && !boolArg(args, "full") {
+			return outcomeOK("点击结果: 成功\n"+res.DeltaText,
+				taskStructuredDelta(res, res.Delta, boolArg(args, "verbose")))
+		}
 		out := fmt.Sprintf("点击结果: %s\n%s", res.Final.URL, res.Final.CompactJSON)
 		return taskOutcome(appendFailure(out, res), res)
 
 	case "browse_input":
 		task := Task{Name: "input", SessionID: sid,
 			Steps:   []Step{{Action: "input", Target: strArg(args, "target"), Value: strArg(args, "value")}},
-			Options: DefaultOptions()}
+			Options: InteractiveOptions()}
 		res := engine.Execute(task)
+		if res.Success && res.Delta != nil && !boolArg(args, "full") {
+			return outcomeOK("输入完成\n"+res.DeltaText,
+				taskStructuredDelta(res, res.Delta, boolArg(args, "verbose")))
+		}
 		out := fmt.Sprintf("输入完成\n%s", res.Final.CompactJSON)
 		return taskOutcome(appendFailure(out, res), res)
 
@@ -681,16 +822,22 @@ func executeMCPTool(name string, args map[string]interface{}) mcpOutcome {
 		return outcomeOK(mustJSON(res), res)
 
 	case "browse_task_status":
+		verbose := boolArg(args, "verbose")
 		id := strings.TrimSpace(strArg(args, "task_id"))
 		if id == "" {
 			list := engine.AsyncTasks()
-			return outcomeOK(mustJSON(list), map[string]interface{}{"tasks": list})
+			views := make([]map[string]interface{}, 0, len(list))
+			for _, at := range list {
+				views = append(views, asyncTaskView(at, verbose))
+			}
+			return outcomeOK(mustJSON(views), map[string]interface{}{"tasks": views})
 		}
 		at, ok := engine.AsyncTaskStatus(id)
 		if !ok {
 			return outcomeErr(codeTaskNotFound, "未找到任务 "+id)
 		}
-		return outcomeOK(mustJSON(at), at)
+		view := asyncTaskView(at, verbose)
+		return outcomeOK(mustJSON(view), view)
 
 	case "browse_task_cancel":
 		id := strings.TrimSpace(strArg(args, "task_id"))
@@ -727,17 +874,43 @@ func taskOutcome(text string, res TaskResult) mcpOutcome {
 
 // taskStructured 构造给 structuredContent 的任务结果（不含凭据，Trace 已脱敏）。
 func taskStructured(res TaskResult) map[string]interface{} {
+	return taskStructuredDetail(res, false)
+}
+
+// taskStructuredDetail 与 taskStructured 相同；verbose=false 时只保留每条轨迹的
+// action/ok/target（失败步骤额外保留 error/detail），省略成功步骤的 detail、耗时与重试，
+// 避免结构化结果重复占用 token。verbose=true 时返回完整轨迹。
+func taskStructuredDetail(res TaskResult, verbose bool) map[string]interface{} {
 	steps := make([]map[string]interface{}, 0, len(res.Trace))
 	for _, s := range res.Trace {
-		steps = append(steps, map[string]interface{}{
-			"action": s.Action, "ok": s.OK, "target": s.Target,
-			"detail": s.Detail, "error": s.Error, "retries": s.Retries, "elapsed_ms": s.Elapsed,
-		})
+		m := map[string]interface{}{"action": s.Action, "ok": s.OK}
+		if s.Target != "" {
+			m["target"] = s.Target
+		}
+		if s.Error != "" {
+			m["error"] = s.Error
+		}
+		if verbose {
+			if s.Detail != "" {
+				m["detail"] = s.Detail
+			}
+			if s.Locate != nil {
+				m["locate"] = s.Locate
+			}
+			if s.Retries > 0 {
+				m["retries"] = s.Retries
+			}
+			if s.Elapsed > 0 {
+				m["elapsed_ms"] = s.Elapsed
+			}
+		} else if !s.OK && s.Detail != "" {
+			m["detail"] = s.Detail
+		}
+		steps = append(steps, m)
 	}
 	out := map[string]interface{}{
 		"success": res.Success,
 		"url":     res.Final.URL,
-		"title":   res.Final.Title,
 		"steps":   steps,
 		"final":   rawJSONOrString(res.Final.CompactJSON),
 		"metrics": map[string]interface{}{
@@ -745,13 +918,58 @@ func taskStructured(res TaskResult) map[string]interface{} {
 			"tokens_engine": res.Metrics.EngineTokens, "saved_pct": res.Metrics.SavedPct,
 		},
 	}
+	if res.Final.Title != "" {
+		out["title"] = res.Final.Title
+	}
 	if res.Error != "" {
 		out["error"] = res.Error
 	}
-	if res.Trust != nil {
+	// 只在有实际合规信息时附带 trust，正常通过时省略以省 token。
+	if res.Trust != nil && (res.Trust.Status != "ok" || res.Trust.Domain != "" || res.Trust.Message != "") {
 		out["trust"] = res.Trust
 	}
 	return out
+}
+
+// taskStructuredDelta 生成增量模式的结构化结果：不重复携带完整快照 final，
+// 只带 delta（added/changed/removed 位置元组，字段顺序见 f 图例）。
+func taskStructuredDelta(res TaskResult, d *SnapshotDelta, verbose bool) map[string]interface{} {
+	out := taskStructuredDetail(res, verbose)
+	delete(out, "final")
+	out["delta"] = deltaStructured(d)
+	return out
+}
+
+// goalStructured 把一句话目标的编译信息与执行结果合成单份结构化数据。
+func goalStructured(req GoalRequest, cg CompiledGoal, res TaskResult, verbose bool) map[string]interface{} {
+	out := taskStructuredDetail(res, verbose)
+	out["goal"] = cg.Goal
+	out["intent"] = cg.Intent
+	out["source"] = cg.Source
+	out["compile_tokens"] = cg.CompileTokens
+	if cg.Explanation != "" {
+		out["explanation"] = redact(cg.Explanation, collectSecrets(req))
+	}
+	return out
+}
+
+// asyncTaskView 把异步任务转成精简视图：结果复用 taskStructuredDetail，
+// 不再输出原始 TaskResult 里 Elements 与 CompactJSON 并存的重复快照。
+func asyncTaskView(at AsyncTask, verbose bool) map[string]interface{} {
+	m := map[string]interface{}{"task_id": at.ID, "status": at.Status}
+	if at.Name != "" {
+		m["task"] = at.Name
+	}
+	if at.StartedAt != "" {
+		m["started_at"] = at.StartedAt
+	}
+	if at.FinishedAt != "" {
+		m["finished_at"] = at.FinishedAt
+	}
+	if at.Result != nil {
+		m["result"] = taskStructuredDetail(*at.Result, verbose)
+	}
+	return m
 }
 
 // rawJSONOrString 在文本是合法 JSON 时返回原始 JSON（结构化输出中不被二次转义）。

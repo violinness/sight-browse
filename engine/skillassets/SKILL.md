@@ -72,7 +72,7 @@ Actions: `navigate` (`url`), `input` (`target` + `value`), `click` (`target`, op
 
 **`target` is a semantic name or a stable element ref, not a CSS selector or XPath.**
 Use the visible label, placeholder or aria-label, in the same language as the page UI
-(e.g. `"Search"`, `"Sign in"`, `"Add to cart"`), or the `i` field from a previous
+(e.g. `"Search"`, `"Sign in"`, `"Add to cart"`), or the ref `i` (first tuple field) from a previous
 snapshot (e.g. `"e12"`) for an exact, ambiguity-free match. Refs reset after navigation
 or reload — always take a fresh snapshot before reusing a ref. Element refs from
 iframes are prefixed (`f2:e5`); pass them as `target` like any other ref. If exact-name
@@ -100,6 +100,16 @@ sight-browse agent trust-status
 Typical loop: `navigate` → read compact structure → decide → `click` / `input` →
 `snapshot --delta` to confirm. Prefer `--delta` for repeated observations of the
 same page.
+
+Interactive calls `browse_navigate` / `browse_click` / `browse_input` (and their
+`sight-browse agent navigate/click/input` equivalents) already return only the
+**element-level delta** against the previous observation by default: lines like
+`+ e31 [button] 提交` / `~ e5 [textbox] 搜索（MacBook）` / `- e7 [link] 旧入口` carry the
+element ref so they can be clicked directly. First observation, URL changes (old refs
+are invalid), failures, or a delta larger than the full page return the full compact
+snapshot instead; an unchanged page returns `{"changed":false,...}`. Pass `full: true`
+to force the full snapshot. `browse_snapshot` with `delta: true` returns the same delta
+shape; its structured data uses tuples with the `f` legend (see below).
 
 ## Tabs, downloads and uploads
 
@@ -135,6 +145,12 @@ MCP clients negotiating protocol `2025-06-18` or newer also receive
 `{ok:false, tool, error:{code, message}}` on failure, with codes such as
 `DOMAIN_NOT_ALLOWED`, `ROBOTS_DISALLOWED`, `ELEMENT_NOT_FOUND`, `TIMEOUT`,
 `NO_PAGE`, `TASK_NOT_FOUND`, `TASK_CANCELLED`, `INVALID_ARGUMENT`.
+In that mode `content` is only a one-line summary (images are kept); the full
+result appears once in `structuredContent`, never duplicated. Step traces only
+keep action/ok/target by default (`error`/`detail` are kept for failed steps);
+pass `verbose: true` to `browse_run_task` / `browse_goal` / `browse_task_status`
+for full per-step detail, locate, retries and elapsed time. Set `BF_MCP_DUAL=1`
+only when a new-protocol client reads `content` alone.
 Older clients (`2024-11-05`) keep receiving plain text content only.
 
 Screenshots can be annotated with the same element refs: pass `mark: true` to
@@ -165,6 +181,8 @@ sight-browse reject
   then rejected).
 - Relay the approval request to the user; **never approve on the user's behalf or try
   to bypass it**. "Always" applies only to that domain + action keyword.
+- Long-term approvals can be reviewed or revoked by the user:
+  `sight-browse approvals` / `sight-browse unapprove <domain> [type]`.
 
 ## Trust and compliance
 
@@ -172,6 +190,8 @@ The engine enforces per-domain authorization, robots.txt pre-checks, rate limiti
 stops on anti-bot challenges:
 
 - Accessing an unauthorized domain is refused with a hint `sight-browse allow <domain>`.
+  While a task is running the user may also grant it from the consent page that opens
+  in the visible window (allow once / always / deny).
   **Tell the user and let them grant it; do not grant it yourself.**
 - The User-Agent is a truthful Chromium/Edge UA plus `SightBrowse/...`; no stealth or
   fingerprint spoofing.
@@ -191,9 +211,15 @@ The `text` field of `run` / `goal` / `navigate` contains Chinese labels from the
 - `成功: true|false` — whether all steps succeeded
 - `交互轮次: N → 1` / `Token: A → B (省 X%)` — efficiency summary
 - `最终页面: <url>` — final page URL
-- `精简结果: {...}` — compact structure with only interactive/semantic elements
-  (short keys `i/r/n/p/t/v/c`: id (stable ref), role, name, placeholder, text, value,
-  checked)
+- `精简结果: {...}` — compact structure with only interactive/semantic elements:
+  `{"u":url,"f":"i,r,n,p,t,v,c","e":[["e12","button","Sign in"],...]}`.
+  `f` is the field order for every tuple in `e`: `i` stable ref, `r` role, `n` name,
+  `p` placeholder, `t` text, `v` value, `c` checked. Trailing empty fields are omitted
+  (a 3-item tuple only has `i,r,n`); empty middle fields are `""`. Set
+  `BF_SNAPSHOT_FORMAT=object` to get the older `{"i":...,"r":...}` object form instead.
+- Delta results: text lines use `+ e12 [role] name` / `~ e5 [role] name` / `- e7 [role] name`;
+  `structuredContent.data.delta` uses the same tuple legend in `added` / `changed` /
+  `removed` arrays plus `summary`, `unchanged`, `total`.
 
 On failure, `text` includes `失败步骤: <action> <target> - <reason>`; adjust the task
 or inspect the page. If a target cannot be located:

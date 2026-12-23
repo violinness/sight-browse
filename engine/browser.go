@@ -473,14 +473,7 @@ func (d *MockDriver) Snapshot(page *Page, compact bool) PageSnapshot {
 
 	// 精简 JSON：只保留 AI 真正需要判断的字段
 	if compact {
-		ces := make([]compactElement, 0, len(kept))
-		for _, e := range kept {
-			ces = append(ces, compactElement{I: e.ID, R: e.Role, N: e.Name, P: e.Placeholder, T: e.Text, V: e.Value, C: e.Checked})
-		}
-		snap.CompactJSON = mustJSON(struct {
-			U string           `json:"u"`
-			E []compactElement `json:"e"`
-		}{U: page.URL, E: ces})
+		snap.CompactJSON = compactSnapshotJSON(snap.URL, kept)
 	} else {
 		snap.CompactJSON = mustJSON(struct {
 			U string    `json:"u"`

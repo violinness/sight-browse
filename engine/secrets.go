@@ -12,7 +12,9 @@ const redacted = "***"
 
 var (
 	// 同时覆盖「密码: xxx」与「密码 xxx」两种自然语言写法，与 detectIntent 提取口径一致。
-	secretPattern  = regexp.MustCompile(`(?i)(密码|口令|password|passwd|pwd|secret|token|access[_-]?key)\s*[:：=]?\s*([^\s，,。；;!！?？]+)`)
+	// 值部分排除引号/括号/反斜杠等 JSON 结构字符，避免把精简快照 JSON 里的 `"token":"..."` 等
+	// 后续语法一起吞掉导致 json.Valid 失败、结构化 final 退化成字符串。
+	secretPattern  = regexp.MustCompile(`(?i)(密码|口令|password|passwd|pwd|secret|token|access[_-]?key)\s*[:：=]?\s*([^\s，,。；;!！?？"'\x60\\\[\]{}<>()（）]+)`)
 	userAccountRe  = regexp.MustCompile(`(?i)(?:用户名|账号|user|username)\s*[:：=]\s*([^\s，,。；;]+)`)
 	secretKeyWords = []string{"密码", "口令", "password", "passwd", "pwd", "secret", "token", "凭据", "credential", "验证码"}
 )
