@@ -821,12 +821,56 @@ func boolean(m map[string]interface{}, k string) bool {
 }
 
 // Find 语义定位：稳定 ref 优先，其次 placeholder → name → 文本 → 模糊，与内置模型共享同一逻辑。
+// 页面有可见模态框时，先在模态框内查找同名控件（弹窗里的「标题 / 状态 / 类型」不会和背景筛选栏混淆），
+// 找不到再回退整页查找。
 func (d *PwGoDriver) Find(page *Page, target, selector string, smart bool) (*Node, *LocateInfo, error) {
 	if looksLikeRef(target) {
 		return &Node{ID: target},
 			&LocateInfo{Target: target, Strategy: "ref", Matched: target, Attempts: 1}, nil
 	}
+	if dialogPage, ok := d.buildDialogScopedPage(); ok {
+		if n, info, err := (&MockDriver{}).Find(dialogPage, target, selector, smart); err == nil {
+			return n, info, nil
+		}
+	}
 	return (&MockDriver{}).Find(page, target, selector, smart)
+}
+
+// buildDialogScopedPage 只提取最上层可见模态框内的元素（带 data-sb-ref，可被 refLocator 精确命中）。
+func (d *PwGoDriver) buildDialogScopedPage() (*Page, bool) {
+	if d.page == nil || d.page.IsClosed() {
+		return nil, false
+	}
+	raw, err := d.page.MainFrame().Evaluate(snapshotJS, map[string]interface{}{"prefix": "", "dialogOnly": true})
+	if err != nil {
+		return nil, false
+	}
+	arr, ok := raw.([]interface{})
+	if !ok || len(arr) == 0 {
+		return nil, false
+	}
+	nodes := make([]*Node, 0, len(arr))
+	for _, item := range arr {
+		m, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		nd := &Node{
+			ID: str(m, "r"), Tag: str(m, "tag"), Role: str(m, "ro"),
+			Name: str(m, "n"), Text: str(m, "tx"), Placeholder: str(m, "ph"),
+			Type: str(m, "ty"), Href: str(m, "href"), Value: str(m, "v"),
+			Visible: true, Enabled: !boolean(m, "dis"),
+		}
+		if ck, ok := m["ck"].(bool); ok {
+			nd.Checked = &ck
+		}
+		nodes = append(nodes, nd)
+	}
+	if len(nodes) == 0 {
+		return nil, false
+	}
+	title, _ := d.page.Title()
+	return &Page{URL: d.page.URL(), Title: title, Nodes: nodes}, true
 }
 
 // refLocator 用快照分配的 data-sb-ref 精确定位元素：O(1)，且不受同名元素歧义影响。
@@ -1096,7 +1140,15 @@ func (d *PwGoDriver) Scroll(page *Page, target string) error {
 	return err
 }
 
+// Snapshot 每次从真实 DOM 重新采集（不能用上一次动作缓存的 Page.Nodes）：
+// input/select/press 等步骤不会重建 Page，若读取旧模型，单步输入后的快照和下一次
+// observe 会一直看到输入前的旧值，直到下一次 click/navigate 才刷新。
 func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
+	if d.started && d.page != nil && !d.page.IsClosed() {
+		if fresh, err := d.buildPage(); err == nil && fresh != nil {
+			return (&MockDriver{}).Snapshot(fresh, compact)
+		}
+	}
 	return (&MockDriver{}).Snapshot(page, compact)
 }
 

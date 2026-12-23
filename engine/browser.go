@@ -248,8 +248,6 @@ func expectedRole(target string) string {
 		return "textbox"
 	case strings.Contains(target, "链接"):
 		return "link"
-	case strings.Contains(target, "标题"):
-		return "heading"
 	}
 	return ""
 }

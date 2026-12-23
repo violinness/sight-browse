@@ -320,3 +320,66 @@ func TestRealBrowserAntDesignControls(t *testing.T) {
 		t.Fatalf("message 提示文本应出现在快照: %s", jsonStr)
 	}
 }
+
+// TestRealBrowserDialogScopedSemanticAndLiveSnapshot 回归：
+// - 弹窗打开时，语义目标「标题」应命中弹窗内的表单字段，而不是背景筛选栏的同名输入框；
+// - 单步 input 后立即 observe/再次快照应看到新值（不能复用输入前的页面模型）；
+// - 正在退场的弹窗（ant-*-leave）不进入快照。
+func TestRealBrowserDialogScopedSemanticAndLiveSnapshot(t *testing.T) {
+	requireE2E(t)
+	t.Setenv("BF_CONFIG_DIR", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>dialog</title></head><body>
+<div class="search-bar">
+  <div class="ant-form-item">
+    <div class="ant-form-item-label"><label>标题</label></div>
+    <input id="bg-title" placeholder="标题" value="">
+  </div>
+</div>
+<div role="dialog" aria-modal="true" style="width:400px;height:300px">
+  <div class="ant-form-item">
+    <div class="ant-form-item-label"><label>标题</label></div>
+    <input id="dlg-title" value="">
+  </div>
+  <button>确 定</button>
+</div>
+<div class="ant-zoom-leave"><button>退场弹窗按钮</button></div>
+</body></html>`)
+	}))
+	defer srv.Close()
+	oldTrust := globalTrust
+	globalTrust = &TrustStore{config: defaultTrustConfig(), client: &http.Client{Timeout: 3 * time.Second}}
+	defer func() { globalTrust = oldTrust }()
+
+	d := &PwGoDriver{}
+	defer d.Close()
+	if err := d.EnsureStarted(); err != nil {
+		t.Skipf("无法启动浏览器: %v", err)
+	}
+	eng := NewEngine(d)
+	res := eng.Execute(Task{Name: "nav", SessionID: "dlg",
+		Steps: []Step{{Action: "navigate", URL: srv.URL + "/dlg"}}, Options: DefaultOptions()})
+	if !res.Success {
+		t.Fatalf("navigate 失败: %s", res.Error)
+	}
+	if strings.Contains(res.Final.CompactJSON, "退场弹窗按钮") {
+		t.Fatalf("退场动画中的弹窗不应进入快照: %s", res.Final.CompactJSON)
+	}
+	in := eng.Execute(Task{Name: "in", SessionID: "dlg",
+		Steps: []Step{{Action: "input", Target: "标题", Value: "弹窗标题值"}}, Options: DefaultOptions()})
+	if !in.Success {
+		t.Fatalf("input 失败: %s", in.Error)
+	}
+	if !strings.Contains(in.Final.CompactJSON, "弹窗标题值") {
+		t.Fatalf("input 任务的最终快照应包含新值: %s", in.Final.CompactJSON)
+	}
+	// 背景筛选栏（placeholder 标题）不应被误填。
+	snap, ok := eng.ObserveSnapshot("dlg")
+	if !ok || !strings.Contains(snap.CompactJSON, "弹窗标题值") {
+		t.Fatalf("紧接着的 observe 应看到新值，不能读取旧页面模型: %+v", snap.CompactJSON)
+	}
+	if strings.Count(snap.CompactJSON, "弹窗标题值") != 1 {
+		t.Fatalf("值应只出现在弹窗输入框一处: %s", snap.CompactJSON)
+	}
+}

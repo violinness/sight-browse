@@ -94,7 +94,9 @@ Actions: `navigate` (`url`), `input` (`target` + `value`), `click` (`target`, op
 **`target` is a semantic name or a stable element ref, not a CSS selector or XPath.**
 Use the visible label, placeholder or aria-label, in the same language as the page UI
 (e.g. `"Search"`, `"Sign in"`, `"Add to cart"`), or the ref `i` (first tuple field) from a previous
-snapshot (e.g. `"e12"`) for an exact, ambiguity-free match. Refs reset after navigation
+snapshot (e.g. `"e12"`) for an exact, ambiguity-free match. When a modal dialog is
+open, semantic targets are resolved inside the topmost dialog first (so `标题` hits the
+dialog field, not the background filter), falling back to the full page if not found. Refs reset after navigation
 or reload — always take a fresh snapshot before reusing a ref. Element refs from
 iframes are prefixed (`f2:e5`); pass them as `target` like any other ref. If exact-name
 lookup fails the engine automatically retries placeholder → accessible name → visible

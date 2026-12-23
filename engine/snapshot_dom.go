@@ -14,8 +14,9 @@ const maxSnapshotNodes = 600
 //     传入 prefix 时（iframe 场景，如 "f2:"）生成带前缀的引用，保证跨 frame 唯一。
 //
 // 返回值是记录数组，字段用短名以节省 token。
-const snapshotJS = `(prefix) => {
-  prefix = prefix || '';
+const snapshotJS = `(arg) => {
+  const cfg = (typeof arg === 'string') ? { prefix: arg } : (arg || {});
+  const prefix = cfg.prefix || '';
   const REF = 'data-sb-ref';
   const MAX_ELEMENTS = 400;
   if (!window.__sbRefSeq) window.__sbRefSeq = 0;
@@ -97,6 +98,10 @@ const snapshotJS = `(prefix) => {
   const hiddenBranch = (el) => {
     if (!el || el.nodeType !== 1) return false;
     if (el.hasAttribute('hidden') || el.hasAttribute('inert')) return true;
+    // 正在播放退场动画的弹窗/抽屉（antd zoom-leave / element fade-leave 等）已经不可交互，
+    // 不进入快照，避免提交成功后仍返回「确定/取消」等即将消失的控件。
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (/(^|\s)(ant-[a-z0-9-]+-leave|el-[a-z0-9-]+-leave)(\s|$)/.test(cls)) return true;
     if (el.getAttribute('aria-hidden') === 'true') return true;
     const cs = getComputedStyle(el);
     if (cs.display === 'none') return true;
@@ -206,6 +211,20 @@ const snapshotJS = `(prefix) => {
       if (el.children && el.children.length) walk(el);
     }
   };
-  walk(document.documentElement || document);
+  let start = document.documentElement || document;
+  if (cfg.dialogOnly) {
+    // 只扫描最上层可见的模态框：语义定位在弹窗打开时优先在弹窗内找同名控件，
+    // 避免「标题」「类型」「状态」等被背景页面上的筛选框或同名字段抢走。
+    const ds = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"], .ant-modal, .el-dialog')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      return true;
+    });
+    if (!ds.length) return [];
+    start = ds[ds.length - 1];
+  }
+  walk(start);
   return out;
 }`
