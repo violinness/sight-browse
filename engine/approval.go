@@ -129,6 +129,8 @@ func SensitiveKeyword(text string) string {
 
 // waitForApproval 阻塞等待人工决策；超时自动拒绝。
 func waitForApproval(domain, detail, keyword string, stepIndex int) error {
+	// 用户可能在其它进程里刚刚修改了 trust.json（长期批准 / 关闭审批）。
+	globalTrust.ReloadIfChanged()
 	if globalTrust.ApprovalAllows(domain, keyword) {
 		return nil
 	}

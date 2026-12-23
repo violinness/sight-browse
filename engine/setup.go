@@ -111,5 +111,19 @@ func installMCPConfig(path, exeAbs string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0644)
+	// 保留原文件权限（用户的 MCP 配置可能是 0600），不存在时用 0644；
+	// 先写临时文件再 rename，避免写到一半崩溃把配置写坏。
+	mode := os.FileMode(0644)
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

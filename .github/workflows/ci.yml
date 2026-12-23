@@ -34,3 +34,47 @@ jobs:
           GOOS=darwin  GOARCH=amd64 go build -o /dev/null .
           GOOS=windows GOARCH=amd64 go build -o /dev/null .
           GOOS=linux   GOARCH=amd64 go build -o /dev/null .
+
+  e2e:
+    name: Real-browser E2E (Linux + xvfb)
+    runs-on: ubuntu-latest
+    continue-on-error: true # 首次接入先不阻塞合并；确认 GitHub runner 依赖稳定后改为 false
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+
+      - name: Install xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+
+      - name: Cache Playwright runtimes
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/ms-playwright-go
+          key: playwright-1.62.1-chromium-${{ runner.os }}
+
+      - name: Install browser runtime (driver + Chromium)
+        run: go run . init
+
+      - name: Install Chromium system dependencies
+        run: |
+          DRIVER="$HOME/.cache/ms-playwright-go/1.62.1"
+          sudo "$DRIVER/node" "$DRIVER/package/cli.js" install-deps chromium
+
+      - name: Run E2E
+        env:
+          SIGHT_BROWSE_E2E: "1"
+        run: xvfb-run -a go test -tags e2e -run TestRealBrowserEndToEnd -v -count=1 .

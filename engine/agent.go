@@ -194,6 +194,7 @@ func agentStartMCP() (*agentMCP, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, "mcp")
+	hideSubprocessWindow(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -295,7 +296,9 @@ func cmdAgent() {
 		return
 	case "setup":
 		exe, _ := os.Executable()
-		out, err := exec.Command(exe, "setup").CombinedOutput()
+		setupCmd := exec.Command(exe, "setup")
+		hideSubprocessWindow(setupCmd)
+		out, err := setupCmd.CombinedOutput()
 		agentOut(map[string]interface{}{"ok": err == nil, "output": string(out)})
 		return
 	}
@@ -322,7 +325,7 @@ const agentUsage = `sight-browse agent - 原生 Skill 桥接命令（不需要 P
   sight-browse agent run-file <json文件>              从文件读任务
   sight-browse agent navigate <url> [session]        打开页面并返回精简结构
   sight-browse agent snapshot [session] [--delta]    当前页精简/增量快照
-  sight-browse agent screenshot [路径] [--full] [--selector CSS] [--format png|jpeg]
+  sight-browse agent screenshot [路径] [--full] [--mark] [--selector CSS] [--format png|jpeg]
   sight-browse agent click <语义目标> [session]       点击
   sight-browse agent input <目标> <值> [session]      输入
   sight-browse agent tabs | tabs-read                标签页列表 / 一次读取全部标签
@@ -346,6 +349,8 @@ func agentCmdScreenshot(args []string) {
 		switch a {
 		case "--full", "--full-page":
 			params.Set("full_page", "1")
+		case "--mark":
+			params.Set("mark", "1")
 		case "--selector", "--format", "--quality", "--session":
 			if i+1 < len(args) {
 				params.Set(strings.TrimLeft(a, "-"), args[i+1])

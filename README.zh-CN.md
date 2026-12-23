@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.6">★ 公开版本 v1.4.6 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.7">★ 公开版本 v1.4.7 · 2026.12.22 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
@@ -41,20 +41,20 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.6
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.7
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.4.6-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.6-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
-| **一份 Skill** | `dist/sight-browse-1.4.6-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
+| **安装包**（选一个） | `dist/sight-browse-1.4.7-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.7-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
+| **一份 Skill** | `dist/sight-browse-1.4.7-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
 
 1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。全平台默认使用品牌化 Chromium（窗口/Dock/任务栏显示 Sight Browse 项目图标，启动页为 Bing，国内外均可访问）。缺少浏览器运行时会在首次启动自动下载（官方源失败自动切镜像），也可用 `BF_BROWSER=edge` / `BF_BROWSER=chromium` 强制指定。
-2. 把 `sight-browse-1.4.6-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
+2. 把 `sight-browse-1.4.7-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
 3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整浏览器窗口（带项目图标的 Sight Browse 窗口，启动页 Bing）：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
 > 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。
@@ -91,7 +91,7 @@ python3 scripts/sight.py goal "搜索 MacBook 并列出价格"
 }
 ```
 
-Agent 会看到 11 个工具：
+Agent 会看到 15 个工具（MCP 协议 2025-06-18+ 客户端还会收到 `structuredContent` 结构化结果与稳定错误码，旧客户端保持纯文本兼容）：
 
 | 工具 | 用途 |
 |---|---|
@@ -102,6 +102,9 @@ Agent 会看到 11 个工具：
 | `browse_trust_status` | 只读查询逐站授权与合规策略 |
 | `browse_tabs` / `browse_tabs_read` | 标签页管理与一次跨页读取汇总（对标 `@chrome`） |
 | `browse_file` | 文件下载 / 上传 |
+| `browse_network` | 读取捕获的 XHR/fetch/document 响应（URL、状态码、JSON/文本正文），直接拿到 API 数据 |
+| `browse_task_status` | 查询 `browse_run_task` + `async: true` 提交的后台任务状态与结果（queued / running / cancelling / done / failed / cancelled） |
+| `browse_task_cancel` | 取消后台任务：排队中的立即取消，执行中的在当前步骤结束后停止 |
 
 ### 方式 C：REST API
 
@@ -144,7 +147,7 @@ curl -X POST http://127.0.0.1:18764/api/goal \
 }
 ```
 
-`target` 用**语义名称**（元素文字、placeholder、aria-label），不用 CSS 选择器。`action` 支持 `navigate` / `input` / `click` / `wait` / `scroll` / `extract`。
+`target` 用**语义名称**（元素文字、placeholder、aria-label），也可以用上一次快照里的**稳定引用**（如 `e12`），不用 CSS 选择器。`action` 支持 `navigate` / `input` / `click` / `wait` / `scroll` / `extract` / `select` / `press` / `hover` / `tabs` / `tab_open` / `tab_select` / `tab_close` / `tabs_read` / `tab_group` / `download` / `upload`。`click` 步骤可加 `"accept_dialog": true` 以接受 `confirm`/`alert`（默认取消，并在步骤详情里说明）。
 
 ---
 

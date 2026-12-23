@@ -119,10 +119,19 @@ func installExecutable(src, dst string) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	// Windows 上正在运行的 exe 无法直接覆盖，先尝试替换，失败则保留 .new 待下次更新。
+	// Windows 上正在运行的 exe 无法直接覆盖，但可以改名让位：
+	// 先把旧文件改成 .old，再把新文件放到原位；旧文件在进程退出后可再清理。
 	if err := os.Rename(tmp, dst); err != nil {
 		if runtime.GOOS == "windows" {
-			return os.Rename(tmp, dst+".new")
+			old := dst + ".old"
+			_ = os.Remove(old)
+			if rerr := os.Rename(dst, old); rerr == nil {
+				if rerr2 := os.Rename(tmp, dst); rerr2 == nil {
+					_ = os.Remove(old) // 正在运行的旧 exe 删不掉，留待下次
+					return nil
+				}
+				_ = os.Rename(old, dst) // 新文件就位失败：回滚旧文件，避免安装目录缺 exe
+			}
 		}
 		_ = os.Remove(tmp)
 		return err
@@ -192,7 +201,7 @@ func cmdInstall() {
 		fmt.Println("  未发现 MCP 客户端配置，运行时会在首次打开对应客户端时创建")
 	}
 
-	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.4.6-skill.zip 后自行交给 Agent。
+	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.4.7-skill.zip 后自行交给 Agent。
 	// 如需从已安装软件取回对应版本的 Skill，运行 sight-browse skill <目录>。
 
 	// 首次启动下载浏览器运行时；已就绪则秒过（Edge 内核无需下载 Chromium）

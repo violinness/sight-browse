@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mxschmitt/playwright-go"
@@ -16,13 +17,130 @@ import (
 // 这是"零依赖单文件"方案的核心：编译进二进制，运行时只需浏览器（init 自动下载）。
 type PwGoDriver struct {
 	pw      *playwright.Playwright
-	browser playwright.Browser // 保留浏览器实例，供运行时更换 Dock 图标等
 	context playwright.BrowserContext
 	page    playwright.Page
 	mu      sync.Mutex
 	started bool
 	profile string // 持久化 profile 名，登录态存于此目录
 	persist bool   // 是否用持久化上下文（保存登录态）
+
+	dialogMu     sync.Mutex
+	dialogNote   string      // 自上次读取以来的对话框记录
+	acceptDialog atomic.Bool // 下一次对话框是否接受（任务步骤显式指定）
+
+	netMu    sync.Mutex
+	netLog   []NetworkEntry
+	netBytes int
+	netSeq   int
+	netJobs  chan netJob
+	netOnce  sync.Once
+
+	sessionTabs   map[string]playwright.Page // 会话 -> 专属标签页
+	activeSession string                     // 最近一次激活的会话，用于页面切换时同步其标签绑定
+}
+
+// bindActivePageLocked 让当前活动会话跟随新的活动页面（点击开新标签、切换/关闭标签后）。
+// 调用方必须持有 d.mu。
+func (d *PwGoDriver) bindActivePageLocked(p playwright.Page) {
+	if p == nil || d.activeSession == "" || d.sessionTabs == nil {
+		return
+	}
+	d.sessionTabs[d.activeSession] = p
+}
+
+// ActivateSessionTab 激活（必要时创建）某会话专属标签页，返回该标签页的页面模型。
+// 第一个会话复用当前活动标签，保持单 Agent 时的原有体验（不会多开标签）。
+func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {
+	if err := d.EnsureStarted(); err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sessionTabs == nil {
+		d.sessionTabs = map[string]playwright.Page{}
+	}
+	for k, p := range d.sessionTabs {
+		if p.IsClosed() {
+			delete(d.sessionTabs, k)
+		}
+	}
+	if p, ok := d.sessionTabs[key]; ok {
+		_ = p.BringToFront()
+		d.page = p
+		d.activeSession = key
+		return d.buildPageFrom(p)
+	}
+	if len(d.sessionTabs) == 0 && d.page != nil && !d.page.IsClosed() {
+		d.sessionTabs[key] = d.page
+		d.activeSession = key
+		return d.buildPageFrom(d.page)
+	}
+	p, err := d.context.NewPage()
+	if err != nil {
+		return nil, err
+	}
+	d.installDialogHandler(p)
+	d.sessionTabs[key] = p
+	_ = p.BringToFront()
+	d.page = p
+	d.activeSession = key
+	return &Page{}, nil
+}
+
+// activePage 在锁内返回当前活动页面，供其它 goroutine 安全探测窗口状态
+// （直接读 d.page / d.started 会与 EnsureStarted / Close 产生数据竞争）。
+func (d *PwGoDriver) activePage() (playwright.Page, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.started || d.page == nil {
+		return nil, false
+	}
+	return d.page, true
+}
+
+// SetDialogPolicy 设置下一次对话框的默认决策（true=接受）。
+// 每个动作前由执行器显式设置，避免上一次的策略残留。
+func (d *PwGoDriver) SetDialogPolicy(accept bool) { d.acceptDialog.Store(accept) }
+
+// TakeDialogNote 取走并清空自上次调用以来的对话框记录。
+func (d *PwGoDriver) TakeDialogNote() string {
+	d.dialogMu.Lock()
+	defer d.dialogMu.Unlock()
+	n := d.dialogNote
+	d.dialogNote = ""
+	return n
+}
+
+// installDialogHandler 自动处理 alert/confirm/prompt/beforeunload：
+// 默认取消（最安全，不会替用户确认删除/付款），任务步骤可显式要求接受；
+// beforeunload 总是接受，否则页面永远无法离开。
+func (d *PwGoDriver) installDialogHandler(page playwright.Page) {
+	if page == nil {
+		return
+	}
+	page.OnDialog(func(dlg playwright.Dialog) {
+		accept := d.acceptDialog.Load() || dlg.Type() == "beforeunload"
+		verdict := "已取消"
+		if accept {
+			verdict = "已接受"
+		}
+		note := fmt.Sprintf("%s(%q) %s", dlg.Type(), dlg.Message(), verdict)
+		var err error
+		if accept {
+			err = dlg.Accept()
+		} else {
+			err = dlg.Dismiss()
+		}
+		if err != nil {
+			note += " [处理失败: " + err.Error() + "]"
+		}
+		d.dialogMu.Lock()
+		if d.dialogNote != "" {
+			d.dialogNote += "；"
+		}
+		d.dialogNote += note
+		d.dialogMu.Unlock()
+	})
 }
 
 // profileDir 返回 profile 存储目录。
@@ -88,7 +206,9 @@ func (d *PwGoDriver) EnsureStarted() error {
 		if engineKind == "msedge" {
 			ctx, page, err := launchEdgePersistent(pw)
 			if err == nil {
-				d.pw, d.browser, d.context, d.page, d.started = pw, nil, ctx, page, true
+				d.startNetworkCapture(ctx)
+				d.installDialogHandler(page)
+				d.pw, d.context, d.page, d.started = pw, ctx, page, true
 				return nil
 			}
 			fmt.Fprintln(os.Stderr, "Edge 内核启动失败，回退到内置 Chromium:", err)
@@ -116,7 +236,9 @@ func (d *PwGoDriver) EnsureStarted() error {
 			if !browserForcedChromium() && edgeAvailable() {
 				fmt.Fprintln(os.Stderr, "Chromium 内核启动失败，自动回退到系统 Edge:", err)
 				if ectx, epage, eerr := launchEdgePersistent(pw); eerr == nil {
-					d.pw, d.browser, d.context, d.page, d.started = pw, nil, ectx, epage, true
+					d.startNetworkCapture(ectx)
+					d.installDialogHandler(epage)
+					d.pw, d.context, d.page, d.started = pw, ectx, epage, true
 					return nil
 				} else {
 					fmt.Fprintln(os.Stderr, "Edge 回退也失败:", eerr)
@@ -133,7 +255,9 @@ func (d *PwGoDriver) EnsureStarted() error {
 		}
 		// 导航请求层前置拦截：初始新标签页加载后再挂载。
 		installNavigationGuard(ctx)
-		d.pw, d.browser, d.context, d.page, d.started = pw, nil, ctx, page, true
+		d.startNetworkCapture(ctx)
+		d.installDialogHandler(page)
+		d.pw, d.context, d.page, d.started = pw, ctx, page, true
 		return nil
 	}
 
@@ -188,6 +312,7 @@ func (d *PwGoDriver) EnsureStarted() error {
 	}
 	// 导航请求层前置拦截：覆盖重定向/链接点击/新窗口等 Navigate() 之外的跳转路径。
 	installNavigationGuard(ctx)
+	d.startNetworkCapture(ctx)
 	page, err := ctx.NewPage()
 	if err != nil {
 		ctx.Close()
@@ -196,7 +321,8 @@ func (d *PwGoDriver) EnsureStarted() error {
 		return err
 	}
 	// 无痕上下文里内置新标签页不可用；保留 about:blank，不额外注入自定义起始页。
-	d.pw, d.browser, d.context, d.page, d.started = pw, browser, ctx, page, true
+	d.installDialogHandler(page)
+	d.pw, d.context, d.page, d.started = pw, ctx, page, true
 	return nil
 }
 
@@ -304,20 +430,20 @@ func (d *PwGoDriver) Close() {
 		d.pw.Stop()
 	}
 	d.started = false
-	d.browser = nil
 }
 
 // KeepWindowOpen 让有头浏览器窗口保持打开，直到用户手动关闭窗口。
 // 用于 CLI 短命令场景：任务执行完后不再立即退出，方便用户查看自动化过程。
 // 注意：MCP / serve 是常驻进程，本来就不需要调用这个方法。
 func (d *PwGoDriver) KeepWindowOpen() {
-	if !d.started || d.page == nil {
+	if _, ok := d.activePage(); !ok {
 		return
 	}
 	fmt.Println("浏览器窗口保持打开中，关闭窗口或按 Ctrl+C 结束...")
 	for {
 		time.Sleep(2 * time.Second)
-		if d.page.IsClosed() {
+		p, ok := d.activePage()
+		if !ok || p.IsClosed() {
 			fmt.Println("窗口已关闭，退出。")
 			break
 		}
@@ -354,94 +480,124 @@ func (d *PwGoDriver) Navigate(url string) (*Page, error) {
 	return pg, nil
 }
 
-// buildPage 从真实 DOM 提取交互元素（DOM 精简），转成统一 Node 模型。
+// buildPage 从真实 DOM 提取语义元素（见 snapshotJS），转成统一 Node 模型。
+// 每个节点的 ID 是页面内的稳定引用（data-sb-ref），Agent 可以在后续调用里直接按 ref 操作。
+// 主 frame 与所有子 frame（含跨域 iframe）都会读取，子 frame 的引用带 f<索引>: 前缀。
 func (d *PwGoDriver) buildPage() (*Page, error) {
 	url := d.page.URL()
 	title, _ := d.page.Title()
-	js := `() => {
-		const re = /noise|ad|advert|recommend|footer|推荐|广告/i;
-		const sel = 'a,button,input,h1,h2,h3,[role],textarea,select';
-		const out = [];
-		document.querySelectorAll(sel).forEach((n) => {
-			const cs = getComputedStyle(n);
-			if (cs.display === 'none' || cs.visibility === 'hidden') return;
-			const tag = n.tagName.toLowerCase();
-			let role = n.getAttribute('role') || '';
-			if (!role) {
-				if (tag === 'a') role = 'link';
-				else if (tag === 'button') role = 'button';
-				else if (tag === 'h1'||tag === 'h2'||tag === 'h3') role = 'heading';
-				else if (tag === 'input'||tag === 'textarea') role = n.type === 'number' ? 'spinbutton' : 'textbox';
-				else if (tag === 'select') role = 'combobox';
-			}
-			out.push({
-				tag, role,
-				name: n.getAttribute('aria-label') || (n.getAttribute('placeholder')||'') || (n.textContent||'').trim().slice(0,60),
-				text: (n.textContent||'').trim().slice(0,100),
-				placeholder: n.getAttribute('placeholder')||'',
-				type: n.getAttribute('type')||'',
-				href: n.getAttribute('href')||'',
-				visible: true, enabled: !n.disabled,
-				noise: re.test(String(n.className||'')),
-			});
-		});
-		return out;
-	}`
-	raw, err := d.page.Evaluate(js)
-	if err != nil {
-		return nil, err
-	}
 	nodes := []*Node{}
-	if arr, ok := raw.([]interface{}); ok {
+	mainFrame := d.page.MainFrame()
+	for fi, fr := range d.page.Frames() {
+		if len(nodes) >= maxSnapshotNodes {
+			break
+		}
+		prefix := ""
+		if fr != mainFrame {
+			prefix = fmt.Sprintf("f%d:", fi) // 跨 frame 唯一，且能反解回 frame 索引
+		}
+		raw, err := fr.Evaluate(snapshotJS, prefix)
+		if err != nil {
+			continue // 个别 frame 可能正在导航或已销毁，不影响其它 frame
+		}
+		arr, ok := raw.([]interface{})
+		if !ok {
+			continue
+		}
 		for _, item := range arr {
 			m, ok := item.(map[string]interface{})
 			if !ok {
 				continue
 			}
-			nodes = append(nodes, &Node{
-				ID:          fmt.Sprintf("n%d", len(nodes)),
+			nd := &Node{
+				ID:          str(m, "r"),
 				Tag:         str(m, "tag"),
-				Role:        str(m, "role"),
-				Name:        str(m, "name"),
-				Text:        str(m, "text"),
-				Placeholder: str(m, "placeholder"),
-				Type:        str(m, "type"),
+				Role:        str(m, "ro"),
+				Name:        str(m, "n"),
+				Text:        str(m, "tx"),
+				Placeholder: str(m, "ph"),
+				Type:        str(m, "ty"),
 				Href:        str(m, "href"),
-				Visible:     boolean(m, "visible"),
-				Enabled:     boolean(m, "enabled"),
-				Noise:       boolean(m, "noise"),
-			})
+				Value:       str(m, "v"),
+				Visible:     true,
+				Enabled:     !boolean(m, "dis"),
+			}
+			if ck, ok := m["ck"].(bool); ok {
+				nd.Checked = &ck
+			}
+			nodes = append(nodes, nd)
+			if len(nodes) >= maxSnapshotNodes {
+				break
+			}
 		}
 	}
 	return &Page{URL: url, Title: title, Nodes: nodes}, nil
 }
 
+// str / boolean 从 Evaluate 返回的 map 里安全取值。
 func str(m map[string]interface{}, k string) string {
 	if v, ok := m[k].(string); ok {
 		return v
 	}
 	return ""
 }
+
 func boolean(m map[string]interface{}, k string) bool {
 	v, _ := m[k].(bool)
 	return v
 }
 
-// Find 语义定位：placeholder → name → 文本 → 模糊，与内置模型共享 same 逻辑。
+// Find 语义定位：稳定 ref 优先，其次 placeholder → name → 文本 → 模糊，与内置模型共享同一逻辑。
 func (d *PwGoDriver) Find(page *Page, target, selector string, smart bool) (*Node, *LocateInfo, error) {
+	if looksLikeRef(target) {
+		return &Node{ID: target},
+			&LocateInfo{Target: target, Strategy: "ref", Matched: target, Attempts: 1}, nil
+	}
 	return (&MockDriver{}).Find(page, target, selector, smart)
+}
+
+// refLocator 用快照分配的 data-sb-ref 精确定位元素：O(1)，且不受同名元素歧义影响。
+// 引用形如 e12（主 frame）或 f2:e5（第 2 个 iframe 内），后者会切到对应 frame 再定位。
+// 属性理应唯一；若页面复制了节点导致重复，取第一个（它们通常是同一个控件）。
+func (d *PwGoDriver) refLocator(p playwright.Page, ref string) (playwright.Locator, error) {
+	frameIdx, _, ok := refOrder(ref)
+	if !ok {
+		return nil, fmt.Errorf("非法引用 %q", ref)
+	}
+	selector := fmt.Sprintf("[data-sb-ref=%q]", ref)
+	var loc playwright.Locator
+	if frameIdx == 0 {
+		loc = p.Locator(selector)
+	} else {
+		frames := p.Frames()
+		if frameIdx >= len(frames) {
+			return nil, fmt.Errorf("ref %s 所属 iframe 已不存在，请重新获取快照", ref)
+		}
+		loc = frames[frameIdx].Locator(selector)
+	}
+	cnt, err := loc.Count()
+	if err != nil {
+		return nil, err
+	}
+	if cnt == 0 {
+		return nil, fmt.Errorf("ref %s 已失效（页面可能已重新渲染），请重新获取快照", ref)
+	}
+	return loc.First(), nil
 }
 
 func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	globalTrust.WaitPace()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if node.Placeholder == "" && node.Name == "" {
+	if node.Placeholder == "" && node.Name == "" && !looksLikeRef(node.ID) {
 		return fmt.Errorf("无法定位输入框 %q", node.Name)
 	}
 	loc, err := d.locateWithHeal(d.page, node)
 	if err != nil {
 		return err
+	}
+	if node.Tag == "select" {
+		return d.selectOption(loc, value)
 	}
 	if err := loc.Fill(value); err != nil {
 		return err
@@ -450,19 +606,75 @@ func (d *PwGoDriver) Input(page *Page, node *Node, value string) error {
 	return nil
 }
 
+// selectOption 在 <select> 上按 value 选择，失败再按可见文本选择。
+func (d *PwGoDriver) selectOption(loc playwright.Locator, value string) error {
+	if _, err := loc.SelectOption(playwright.SelectOptionValues{Values: &[]string{value}}); err == nil {
+		return nil
+	}
+	_, err := loc.SelectOption(playwright.SelectOptionValues{Labels: &[]string{value}})
+	return err
+}
+
+// Select 在 <select> 上选择选项（先按 value，再按可见文本）。
+func (d *PwGoDriver) Select(page *Page, node *Node, value string) error {
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	loc, err := d.locateWithHeal(d.page, node)
+	if err != nil {
+		return err
+	}
+	return d.selectOption(loc, value)
+}
+
+// Press 在元素上（node 为空时在页面上）按下按键，如 Enter / Escape / Control+A。
+func (d *PwGoDriver) Press(page *Page, node *Node, key string) error {
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if key == "" {
+		return fmt.Errorf("press 需要按键名（如 Enter / Escape / Control+A）")
+	}
+	if node == nil {
+		return d.page.Keyboard().Press(key)
+	}
+	loc, err := d.locateWithHeal(d.page, node)
+	if err != nil {
+		return err
+	}
+	return loc.Press(key)
+}
+
+// Hover 把鼠标移到元素上（触发悬浮菜单/提示）。
+func (d *PwGoDriver) Hover(page *Page, node *Node) error {
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	loc, err := d.locateWithHeal(d.page, node)
+	if err != nil {
+		return err
+	}
+	return loc.Hover()
+}
+
 // locatorCandidates 返回某节点按优先级排列的多种定位策略：
-// 原语义定位 → role+name → textbox → placeholder → 文本 → href，供自愈重试使用。
+// 稳定 ref → placeholder → 原语义定位 → role+name → textbox → 文本 → href，供自愈重试使用。
 func (d *PwGoDriver) locatorCandidates(p playwright.Page, node *Node) []func() (playwright.Locator, error) {
 	var cands []func() (playwright.Locator, error)
+	// 稳定 ref 是最精确的定位方式，优先尝试。
+	if looksLikeRef(node.ID) {
+		ref := node.ID
+		cands = append(cands, func() (playwright.Locator, error) { return d.refLocator(p, ref) })
+	}
 	name := node.Name
 	if node.Placeholder != "" {
 		cands = append(cands, func() (playwright.Locator, error) {
 			return uniqueLocator(p.GetByPlaceholder(node.Placeholder), "placeholder "+node.Placeholder)
 		})
 	}
-	// 首选策略与原实现保持一致。
-	cands = append(cands, func() (playwright.Locator, error) { return d.locatorFor(p, node) })
 	if name != "" {
+		// 首选策略与原实现保持一致。
+		cands = append(cands, func() (playwright.Locator, error) { return d.locatorFor(p, node) })
 		if node.Role != "" && node.Role != "textbox" {
 			cands = append(cands, func() (playwright.Locator, error) {
 				return uniqueLocator(p.GetByRole(playwright.AriaRole(node.Role), playwright.PageGetByRoleOptions{Name: name}),
@@ -523,13 +735,6 @@ func (d *PwGoDriver) locateWithHeal(p playwright.Page, node *Node) (playwright.L
 	return nil, fmt.Errorf("%w；已自动重试多种定位策略（语义/角色/文本/placeholder/href）。可调用 browse_screenshot 查看当前页面后重试", firstErr)
 }
 
-func roleString(role string) string {
-	if role == "" {
-		return "textbox"
-	}
-	return role
-}
-
 func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*Page, error) {
 	globalTrust.WaitPace()
 	d.mu.Lock()
@@ -538,10 +743,24 @@ func (d *PwGoDriver) Click(page *Page, node *Node, inputs map[string]string) (*P
 	if err != nil {
 		return nil, err
 	}
+	before := len(d.context.Pages())
 	if err := loc.Click(); err != nil {
 		return nil, err
 	}
-	d.page.WaitForTimeout(150)
+	// 智能等待：有导航时等新文档加载，SPA 时等网络安静一小段时间，避免读到半渲染的 DOM。
+	_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
+		State: playwright.LoadStateDomcontentloaded, Timeout: playwright.Float(2000)})
+	_ = d.page.WaitForLoadState(playwright.PageWaitForLoadStateOptions{
+		State: playwright.LoadStateNetworkidle, Timeout: playwright.Float(800)})
+	// 点击可能打开新标签/弹窗：跟随后者，否则后续步骤会继续操作旧页面。
+	if pages := d.context.Pages(); len(pages) > before {
+		if np := pages[len(pages)-1]; !np.IsClosed() {
+			_ = np.BringToFront()
+			d.page = np
+			d.installDialogHandler(np)
+			d.bindActivePageLocked(np)
+		}
+	}
 	return d.buildPage()
 }
 
@@ -563,6 +782,23 @@ func (d *PwGoDriver) Wait(page *Page, target string) error {
 		d.page.WaitForTimeout(100)
 	}
 	return fmt.Errorf("等待超时（5s）：页面上未出现可见的 %q（可调用 browse_screenshot 查看当前页面实际内容）", target)
+}
+
+// Scroll 滚动当前页面视口；给出 target 时先把该元素滚动到可见区域。
+func (d *PwGoDriver) Scroll(page *Page, target string) error {
+	globalTrust.WaitPace()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.page == nil || d.page.IsClosed() {
+		return fmt.Errorf("浏览器页面不可用，请先 navigate")
+	}
+	if strings.TrimSpace(target) != "" {
+		if loc, err := d.locateWithHeal(d.page, &Node{Name: target}); err == nil {
+			return loc.ScrollIntoViewIfNeeded()
+		}
+	}
+	_, err := d.page.Evaluate("() => { window.scrollBy(0, Math.max(300, Math.round(window.innerHeight * 0.85))); return true }")
+	return err
 }
 
 func (d *PwGoDriver) Snapshot(page *Page, compact bool) PageSnapshot {
@@ -596,6 +832,9 @@ func uniqueLocator(loc playwright.Locator, desc string) (playwright.Locator, err
 
 // locatorFor 按语义节点构造并验证唯一性的定位器，供点击 / 下载复用。
 func (d *PwGoDriver) locatorFor(p playwright.Page, node *Node) (playwright.Locator, error) {
+	if looksLikeRef(node.ID) {
+		return d.refLocator(p, node.ID)
+	}
 	var loc playwright.Locator
 	switch node.Role {
 	case "button":

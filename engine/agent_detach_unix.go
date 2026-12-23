@@ -11,3 +11,6 @@ import (
 func setDetachedProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
+
+// hideSubprocessWindow 在非 Windows 平台无需处理子进程窗口。
+func hideSubprocessWindow(cmd *exec.Cmd) {}

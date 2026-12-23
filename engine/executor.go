@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -25,6 +26,10 @@ type Engine struct {
 	execMu        sync.Mutex               // 单可见窗口：同一时刻只允许一个任务驱动浏览器
 	sessions      map[string]*SessionState // sessionID -> 状态
 	activeSession string                   // 当前底层窗口绑定的会话
+
+	asyncMu    sync.Mutex
+	async      map[string]*AsyncTask
+	asyncOrder []string
 }
 
 func NewEngine(d PageDriver) *Engine {
@@ -58,17 +63,37 @@ func (e *Engine) ObserveSnapshot(id string) (PageSnapshot, bool) {
 	if sess.page == nil {
 		return PageSnapshot{}, false
 	}
-	return e.driver.Snapshot(sess.page, true), true
+	snap := e.driver.Snapshot(sess.page, true)
+	sortElements(snap.Elements)
+	snap.CompactJSON = compactSnapshotJSON(snap.URL, snap.Elements)
+	return snap, true
 }
 
 // Execute 一次执行完整任务：AI 只提交一次，引擎跑完全部步骤。
 func (e *Engine) Execute(task Task) TaskResult {
+	return e.ExecuteContext(context.Background(), task)
+}
+
+// ExecuteContext 与 Execute 相同，但支持通过 ctx 取消任务：
+// 在排队前、拿到执行锁后、每个步骤开始前以及重试之间检查取消信号。
+func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return TaskResult{TaskID: task.ID, Name: task.Name, Success: false, Error: "任务已取消"}
+	}
 	start := time.Now()
 	startEngine := func() time.Time { return start }
 
 	// 单窗口串行：杜绝并发任务交错操作同一个 Page 与 Session 状态。
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
+	if ctx.Err() != nil {
+		return TaskResult{TaskID: task.ID, Name: task.Name, Success: false, Error: "任务已取消"}
+	}
+	// 后台任务此时才真正开始执行，更新状态与开始时间（排队期间保持 queued）。
+	e.markAsyncRunning(task.ID)
 
 	// 任务执行期间开启文档导航守卫（覆盖链接点击/重定向/弹窗），执行结束后恢复。
 	agentNavigationActive.Store(true)
@@ -84,9 +109,20 @@ func (e *Engine) Execute(task Task) TaskResult {
 	inputs := sess.inputs
 	page := sess.page
 
-	// 会话隔离：切换会话时把可见窗口恢复到该会话自己的页面；
+	// 支持独立标签页的驱动：每个会话绑定自己的标签页，切会话只切标签，
+	// 不重新导航，也不会打断其它会话的页面。
+	tabBound := false
+	if std, ok := driver.(SessionTabDriver); ok && len(task.Steps) > 0 {
+		if p, err := std.ActivateSessionTab(sid); err == nil && p != nil {
+			page = p
+			sess.page = p
+			tabBound = true
+		}
+	}
+
+	// 会话隔离（无独立标签页能力时）：切换会话时把可见窗口恢复到该会话自己的页面；
 	// 新会话没有页面时，禁止直接在上一个会话的页面上点击/输入。
-	if e.activeSession != sid {
+	if !tabBound && e.activeSession != sid {
 		if page != nil && page.URL != "" {
 			if dec := globalTrust.CheckAccess(page.URL); dec.Allowed {
 				if restored, err := driver.Navigate(page.URL); err == nil {
@@ -107,8 +143,8 @@ func (e *Engine) Execute(task Task) TaskResult {
 				}
 			}
 		}
-		e.activeSession = sid
 	}
+	e.activeSession = sid
 	trace := make([]StepResult, 0, len(task.Steps))
 	skipped := 0
 	succeeded := 0
@@ -124,7 +160,12 @@ func (e *Engine) Execute(task Task) TaskResult {
 		trace = append(trace, *sr)
 	}
 
+	canceled := false
 	for i, step := range task.Steps {
+		if ctx.Err() != nil {
+			canceled = true
+			break
+		}
 		stepStart := time.Now()
 		sr := StepResult{Index: i, Action: step.Action, Target: step.Target}
 		if i >= trust.MaxSteps() {
@@ -150,14 +191,30 @@ func (e *Engine) Execute(task Task) TaskResult {
 		}
 
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			err = e.runStep(driver, step, &page, inputs, &sr)
+			if ctx.Err() != nil {
+				err = context.Canceled
+				break
+			}
+			// 每个动作开始前重置对话框策略为“默认取消”，只有 click 的 accept_dialog 会临时改为接受，
+			// 避免上一次 click 的策略残留到后续步骤。
+			if setter, ok := driver.(interface{ SetDialogPolicy(bool) }); ok {
+				setter.SetDialogPolicy(false)
+			}
+			err = e.runStep(driver, step, &page, inputs, &sr, opts.SmartLocate)
 			if err == nil {
+				break
+			}
+			if ctx.Err() != nil {
+				err = context.Canceled
 				break
 			}
 			if attempt < maxAttempts {
 				sr.Retries++
 				time.Sleep(15 * time.Millisecond) // 模拟重试退避
 			}
+		}
+		if ctx.Err() != nil {
+			canceled = true
 		}
 
 		sr.OK = err == nil
@@ -166,6 +223,17 @@ func (e *Engine) Execute(task Task) TaskResult {
 		} else {
 			succeeded++
 		}
+		// 把期间自动处理的 alert/confirm/prompt/beforeunload 告知 Agent，
+		// 避免它以为动作真的生效了（例如 confirm 被取消）。
+		if dg, ok := driver.(interface{ TakeDialogNote() string }); ok {
+			if note := dg.TakeDialogNote(); note != "" {
+				if sr.Detail == "" {
+					sr.Detail = "对话框: " + note
+				} else {
+					sr.Detail += "；对话框: " + note
+				}
+			}
+		}
 		sr.Elapsed = time.Since(stepStart).Milliseconds()
 		trace = append(trace, sr)
 		if err != nil {
@@ -173,6 +241,10 @@ func (e *Engine) Execute(task Task) TaskResult {
 				trustReport = &TrustReport{Status: "approval_denied", Message: err.Error()}
 			}
 			break // 失败即返回，让 AI 决定下一步（断点语义）
+		}
+		if canceled || ctx.Err() != nil {
+			canceled = true
+			break
 		}
 		if page != nil {
 			if u, parseErr := url.Parse(page.URL); parseErr == nil && u.Host != "" {
@@ -273,6 +345,10 @@ func (e *Engine) Execute(task Task) TaskResult {
 	if !result.Success && result.Error == "" {
 		result.Error = "任务未全部完成，详见 trace"
 	}
+	if canceled || ctx.Err() != nil {
+		result.Success = false
+		result.Error = "任务已取消"
+	}
 
 	// 指标统计：传统方式为本地启发式估算（非真实 LLM 调用），仅用于说明相对差异。
 	engineTokens := estimateTokens(snap.CompactJSON) + estimateTokens(mustJSON(trace))
@@ -302,8 +378,8 @@ func (e *Engine) Execute(task Task) TaskResult {
 	return result
 }
 
-// runStep 执行单个步骤。
-func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult) error {
+// runStep 执行单个步骤。smart 控制语义定位是否启用（TaskOptions.SmartLocate）。
+func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult, smart bool) error {
 	switch s.Action {
 	case "navigate":
 		p, err := driver.Navigate(s.URL)
@@ -317,7 +393,7 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 		if *page == nil {
 			return fmt.Errorf("%s 之前需要先 navigate", s.Action)
 		}
-		node, info, err := driver.Find(*page, s.Target, s.Selector, true)
+		node, info, err := driver.Find(*page, s.Target, s.Selector, smart)
 		if info != nil {
 			sr.Locate = info
 		}
@@ -351,6 +427,10 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 					return err
 				}
 			}
+			// 对话框策略：默认取消（最安全），步骤可显式要求接受。
+			if setter, ok := driver.(interface{ SetDialogPolicy(bool) }); ok {
+				setter.SetDialogPolicy(s.AcceptDialog)
+			}
 			next, err := driver.Click(*page, node, inputs)
 			if err != nil {
 				return err
@@ -368,7 +448,65 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 		}
 		sr.Detail = fmt.Sprintf("确认 [%s] 已出现", s.Target)
 
+	case "select":
+		if *page == nil {
+			return fmt.Errorf("select 之前需要先 navigate")
+		}
+		node, info, err := driver.Find(*page, s.Target, s.Selector, smart)
+		if info != nil {
+			sr.Locate = info
+		}
+		if err != nil {
+			return err
+		}
+		if err := driver.Select(*page, node, s.Value); err != nil {
+			return err
+		}
+		sr.Detail = fmt.Sprintf("已在 [%s] 选择 %q", info.Matched, s.Value)
+
+	case "press":
+		if *page == nil {
+			return fmt.Errorf("press 之前需要先 navigate")
+		}
+		var node *Node
+		if strings.TrimSpace(s.Target) != "" {
+			n, info, err := driver.Find(*page, s.Target, s.Selector, smart)
+			if info != nil {
+				sr.Locate = info
+			}
+			if err != nil {
+				return err
+			}
+			node = n
+		}
+		if err := driver.Press(*page, node, s.Value); err != nil {
+			return err
+		}
+		sr.Detail = fmt.Sprintf("已按下按键 %s", s.Value)
+
+	case "hover":
+		if *page == nil {
+			return fmt.Errorf("hover 之前需要先 navigate")
+		}
+		node, info, err := driver.Find(*page, s.Target, s.Selector, smart)
+		if info != nil {
+			sr.Locate = info
+		}
+		if err != nil {
+			return err
+		}
+		if err := driver.Hover(*page, node); err != nil {
+			return err
+		}
+		sr.Detail = fmt.Sprintf("已悬停 [%s]", info.Matched)
+
 	case "scroll":
+		if *page == nil {
+			return fmt.Errorf("scroll 之前需要先 navigate")
+		}
+		if err := driver.Scroll(*page, s.Target); err != nil {
+			return err
+		}
 		sr.Detail = "已滚动页面（视口下移）"
 
 	case "extract":
@@ -428,7 +566,7 @@ func (e *Engine) runStep(driver PageDriver, s Step, page **Page, inputs map[stri
 		if *page == nil {
 			return fmt.Errorf("%s 之前需要先 navigate", s.Action)
 		}
-		node, info, err := driver.Find(*page, s.Target, s.Selector, true)
+		node, info, err := driver.Find(*page, s.Target, s.Selector, smart)
 		if info != nil {
 			sr.Locate = info
 		}

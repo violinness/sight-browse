@@ -1,17 +1,18 @@
 package main
 
 // Step 是批量任务中的一个原子操作。
-// Target 使用"语义"描述（如"搜索框"、"登录按钮"），而不是 CSS 选择器，
-// 这样 AI 不需要阅读原始 HTML 也能指定操作对象。
+// Target 使用"语义"描述（如"搜索框"、"登录按钮"）或稳定的元素引用（如 e12），
+// 而不是 CSS 选择器，这样 AI 不需要阅读原始 HTML 也能指定操作对象。
 type Step struct {
-	Action   string `json:"action"`             // navigate | input | click | wait | scroll | extract | tabs | tab_open | tab_select | tab_close | tabs_read | tab_group | upload | download
-	URL      string `json:"url,omitempty"`      // navigate / tab_open 使用
-	Target   string `json:"target,omitempty"`   // 语义目标，如 "搜索框"
-	Value    string `json:"value,omitempty"`    // input 使用；tab_group 时为组名
-	Selector string `json:"selector,omitempty"` // 可选：精确选择器（语义定位失败时的兜底）
-	Timeout  int    `json:"timeout,omitempty"`  // 毫秒，wait 使用
-	Index    int    `json:"index,omitempty"`    // tab_select / tab_close 使用
-	File     string `json:"file,omitempty"`     // upload 使用的本地文件路径
+	Action       string `json:"action"`                  // navigate | input | click | wait | scroll | extract | tabs | tab_open | tab_select | tab_close | tabs_read | tab_group | upload | download | select | press | hover
+	URL          string `json:"url,omitempty"`           // navigate / tab_open 使用
+	Target       string `json:"target,omitempty"`        // 语义目标，如 "搜索框"；或快照引用，如 e12
+	Value        string `json:"value,omitempty"`         // input / select 的值；press 的按键；tab_group 时为组名
+	Selector     string `json:"selector,omitempty"`      // 可选：精确选择器（语义定位失败时的兜底）
+	Timeout      int    `json:"timeout,omitempty"`       // 毫秒，wait 使用
+	Index        int    `json:"index,omitempty"`         // tab_select / tab_close 使用
+	File         string `json:"file,omitempty"`          // upload 使用的本地文件路径
+	AcceptDialog bool   `json:"accept_dialog,omitempty"` // click 时遇到 confirm/alert 是否接受（默认取消）
 }
 
 // Task 是 AI 一次性提交的完整任务。
@@ -36,6 +37,12 @@ func DefaultOptions() TaskOptions {
 	return TaskOptions{SmartLocate: true, CompactDOM: true, Incremental: true, AutoRetry: true}
 }
 
+// IsZero 判断四个开关是否都未设置：REST 客户端省略 options 时据此套用默认值，
+// 避免默认全关导致行为与 MCP 调用不一致。
+func (o TaskOptions) IsZero() bool {
+	return !o.SmartLocate && !o.CompactDOM && !o.Incremental && !o.AutoRetry
+}
+
 // Element 是页面中的一个可交互节点（精简后的表示）。
 type Element struct {
 	ID          string `json:"id"`
@@ -46,6 +53,8 @@ type Element struct {
 	Placeholder string `json:"placeholder,omitempty"`
 	Type        string `json:"type,omitempty"`
 	Href        string `json:"href,omitempty"`
+	Value       string `json:"value,omitempty"`   // 输入框/下拉框当前值
+	Checked     *bool  `json:"checked,omitempty"` // checkbox / radio 状态
 	Visible     bool   `json:"visible"`
 	Enabled     bool   `json:"enabled"`
 }

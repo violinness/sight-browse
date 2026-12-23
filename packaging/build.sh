@@ -8,7 +8,12 @@ DIST="$ROOT/dist"
 PKG="$ROOT/packaging"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-VERSION="1.4.6"
+# 版本号单一来源：engine/runtime.go 的 appVersion（安装器、Skill 包、文件名都用它）。
+VERSION="$(sed -n 's/.*appVersion[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$ENGINE/runtime.go")"
+if [[ -z "$VERSION" ]]; then
+  echo "无法从 engine/runtime.go 读取 appVersion" >&2
+  exit 1
+fi
 
 echo "== 1/5 同步 Skill 资源、运行测试、编译发布二进制 =="
 cp "$ROOT/skill/sight-browse/SKILL.md" "$ENGINE/skillassets/"
@@ -25,6 +30,7 @@ GOOS=darwin  GOARCH=amd64 go build -o "$TMP/sight-browse-mac-intel" .
 GOOS=windows GOARCH=amd64 go build -o "$TMP/sight-browse-windows.exe" .
 
 echo "== 2/5 打包独立 Skill（交给 Agent 的那一份） =="
+mkdir -p "$ROOT/skill/dist"
 (cd "$ROOT/skill" && rm -f dist/sight-browse.zip && zip -qr dist/sight-browse.zip sight-browse -x "*/__pycache__/*")
 cp "$ROOT/skill/dist/sight-browse.zip" "$DIST/sight-browse-$VERSION-skill.zip"
 

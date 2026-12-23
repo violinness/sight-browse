@@ -66,7 +66,8 @@ func isSightBrowseWindowProcess(pid uint32) bool {
 		return false
 	}
 	path := strings.ToLower(syscall.UTF16ToString(buf[:size]))
-	if strings.Contains(path, `\browser\sightbrowse\`) || strings.Contains(path, `\ms-playwright\`) {
+	// 品牌目录带指纹：...\browser\SightBrowse-<tag>\chrome.exe，因此只匹配前缀。
+	if strings.Contains(path, `\browser\sightbrowse`) || strings.Contains(path, `\ms-playwright\`) {
 		return true
 	}
 	if activeBrowserEngine() == "msedge" && strings.Contains(path, `\microsoft\edge\application\msedge.exe`) {

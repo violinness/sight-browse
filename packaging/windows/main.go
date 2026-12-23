@@ -18,7 +18,12 @@ import (
 //go:embed assets/sight-browse.exe
 var payload []byte
 
-const version = "1.4.6"
+// guiPayload 是无控制台的桌面启动器：快捷方式指向它，双击不会出现终端窗口。
+//go:embed assets/SightBrowse.exe
+var guiPayload []byte
+
+// 由构建脚本通过 -ldflags "-X main.version=<engine/runtime.go 中的 appVersion>" 注入。
+var version = "dev"
 
 var user32 = syscall.NewLazyDLL("user32.dll")
 var procMessageBox = user32.NewProc("MessageBoxW")
@@ -104,11 +109,16 @@ func main() {
 		fail(title, err)
 		return
 	}
+	guiExe := filepath.Join(destDir, "Sight Browse.exe")
+	if err := os.WriteFile(guiExe, guiPayload, 0755); err != nil {
+		fail(title, err)
+		return
+	}
 
 	// 加入用户 PATH + 创建桌面与开始菜单快捷方式
 	setupPS := fmt.Sprintf(`
 $d = %s
-$exe = %s
+$gui = %s
 $p = [Environment]::GetEnvironmentVariable('Path','User')
 if ($p -notlike "*$d*") {
   $sep = if ($p.EndsWith(';')) { '' } else { ';' }
@@ -120,13 +130,14 @@ foreach ($folder in @('Desktop','Programs')) {
   if (-not $dir) { continue }
   $lnk = Join-Path $dir 'Sight Browse.lnk'
   $s = $ws.CreateShortcut($lnk)
-  $s.TargetPath = $exe
-  $s.Arguments = 'desktop'
+  $s.TargetPath = $gui
+  $s.Arguments = ''
   $s.WorkingDirectory = $d
+  $s.IconLocation = "$gui,0"
   $s.Description = 'Sight Browse - AI Agent 浏览器'
   $s.Save()
 }
-`, psQuote(destDir), psQuote(exe))
+`, psQuote(destDir), psQuote(guiExe))
 	if err := runPowerShell(setupPS); err != nil {
 		fail(title, err)
 		return
@@ -168,9 +179,9 @@ exit $p.ExitCode
 		fmt.Sprintf("安装完成！\n\n程序: %s\n\n下一步：\n  1. 把 sight-browse-%s-skill.zip 交给你的 Agent\n"+
 			"  2. 双击桌面「Sight Browse」打开可见浏览器窗口\n"+
 			"  3. 重启 Agent / MCP 客户端后即可直接调用\n\n是否现在打开浏览器？",
-			exe, version),
+			guiExe, version),
 		title, mbYesNo|mbIconInfo)
 	if done == idYes {
-		openWithShell(exe, "desktop")
+		openWithShell(guiExe, "")
 	}
 }

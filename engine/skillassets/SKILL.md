@@ -64,14 +64,25 @@ tabs and login sessions.
 }
 ```
 
-Actions: `navigate` (`url`), `input` (`target` + `value`), `click` (`target`),
-`wait` (`target`), `scroll`, `extract`, plus tab/file actions (`tabs`, `tabs_read`,
-`tab_open`, `tab_select`, `tab_close`, `tab_group`, `download`, `upload`).
+Actions: `navigate` (`url`), `input` (`target` + `value`), `click` (`target`, optional
+`accept_dialog`), `wait` (`target`), `scroll` (optional `target`), `extract`, `select`
+(`target` + `value`, for dropdowns), `press` (`value` = key like `Enter`; optional
+`target`), `hover` (`target`), plus tab/file actions (`tabs`, `tabs_read`, `tab_open`,
+`tab_select`, `tab_close`, `tab_group`, `download`, `upload`).
 
-**`target` is a semantic name, not a CSS selector or XPath.** Use the visible label,
-placeholder or aria-label, in the same language as the page UI (e.g. `"Search"`,
-`"Sign in"`, `"Add to cart"`). If exact-name lookup fails the engine automatically
-retries placeholder → accessible name → visible text → fuzzy match.
+**`target` is a semantic name or a stable element ref, not a CSS selector or XPath.**
+Use the visible label, placeholder or aria-label, in the same language as the page UI
+(e.g. `"Search"`, `"Sign in"`, `"Add to cart"`), or the `i` field from a previous
+snapshot (e.g. `"e12"`) for an exact, ambiguity-free match. Refs reset after navigation
+or reload — always take a fresh snapshot before reusing a ref. Element refs from
+iframes are prefixed (`f2:e5`); pass them as `target` like any other ref. If exact-name
+lookup fails the engine automatically retries placeholder → accessible name → visible
+text → fuzzy match.
+
+**Dialogs** (`alert` / `confirm` / `prompt`) are handled automatically: by default they
+are **dismissed** (the safest choice), and the step detail reports what appeared. Set
+`"accept_dialog": true` on a `click` step when the dialog should be accepted.
+`beforeunload` is always accepted so navigation never gets stuck.
 
 ## Single-step workflow (interactive)
 
@@ -105,6 +116,30 @@ sight-browse agent upload <input name> <local file> [selector]
 
 For comparing information across multiple pages, prefer one `tabs-read` over repeated
 `navigate` + `snapshot`.
+
+## Network data
+
+Pages often fetch their real data via XHR/fetch. Instead of scraping rendered DOM, read
+the captured responses:
+
+- MCP: `browse_network` (`op`: `list` | `clear`, optional `filter` = URL substring,
+  `limit`). Entries include URL, status, type and the JSON/text body, newest first.
+
+For long tasks, `browse_run_task` accepts `async: true` and returns a `task_id`;
+poll `browse_task_status` for `queued` / `running` / `cancelling` / `done` / `failed` /
+`cancelled` and the final result. Cancel with `browse_task_cancel` (`task_id`): queued
+tasks stop immediately, running tasks stop after the current step.
+
+MCP clients negotiating protocol `2025-06-18` or newer also receive
+`structuredContent`: `{ok:true, tool, data}` on success, or
+`{ok:false, tool, error:{code, message}}` on failure, with codes such as
+`DOMAIN_NOT_ALLOWED`, `ROBOTS_DISALLOWED`, `ELEMENT_NOT_FOUND`, `TIMEOUT`,
+`NO_PAGE`, `TASK_NOT_FOUND`, `TASK_CANCELLED`, `INVALID_ARGUMENT`.
+Older clients (`2024-11-05`) keep receiving plain text content only.
+
+Screenshots can be annotated with the same element refs: pass `mark: true` to
+`browse_screenshot` (or `--mark` on the CLI) to get a picture with ref labels drawn on
+top, so a multimodal model can match what it sees to what it can click.
 
 ## Seeing the page (built-in screenshots)
 
@@ -157,7 +192,8 @@ The `text` field of `run` / `goal` / `navigate` contains Chinese labels from the
 - `交互轮次: N → 1` / `Token: A → B (省 X%)` — efficiency summary
 - `最终页面: <url>` — final page URL
 - `精简结果: {...}` — compact structure with only interactive/semantic elements
-  (short keys `i/r/n/p/t`: id, role, name, placeholder, text)
+  (short keys `i/r/n/p/t/v/c`: id (stable ref), role, name, placeholder, text, value,
+  checked)
 
 On failure, `text` includes `失败步骤: <action> <target> - <reason>`; adjust the task
 or inspect the page. If a target cannot be located:

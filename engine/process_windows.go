@@ -56,5 +56,7 @@ func processIsSightBrowse(pid int) bool {
 	if i := strings.LastIndexAny(name, `\/`); i >= 0 {
 		name = name[i+1:]
 	}
-	return name == "sight-browse.exe"
+	// 常驻实例可能是 console 版 sight-browse.exe，也可能是桌面快捷方式启动的无控制台版
+	// "Sight Browse.exe"（GUI 构建）。
+	return name == "sight-browse.exe" || name == "sight browse.exe"
 }

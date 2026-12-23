@@ -197,6 +197,9 @@ func restoreOriginalPlaywrightIcon(app string) {
 
 // browserIconStatus 返回当前图标状态，供 status 展示。
 func browserIconStatus() string {
+	if runtime.GOOS == "windows" {
+		return windowsIconStatus()
+	}
 	if runtime.GOOS != "darwin" {
 		return "n/a"
 	}

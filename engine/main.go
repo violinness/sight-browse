@@ -64,6 +64,11 @@ Agent 接入：在 MCP 客户端配置本可执行文件，command 指向 sight-
 }
 
 func main() {
+	// GUI 构建（Windows 桌面快捷方式指向的无控制台版本）：直接进入 desktop 模式。
+	if guiMode {
+		cmdDesktop()
+		return
+	}
 	if len(os.Args) < 2 {
 		usage()
 		return
@@ -160,12 +165,14 @@ func cmdServe() {
 
 // cmdDesktop 供桌面应用双击启动：像普通浏览器一样打开可见窗口，同时常驻服务供 Agent 调用。
 func cmdDesktop() {
-	hideOwnConsoleIfExclusive()
+	// 彻底脱离系统分配的终端窗口（不只是隐藏），并把输出转存到日志文件：
+	// 这样用户关闭终端时不会连带关闭软件。
+	detachOwnConsole(true)
 	startServe(true)
 }
 
 func startServe(openDesktop bool) {
-	portNum, portSource := resolvePort()
+	portNum, _ := resolvePort()
 	// 单实例：已有常驻实例时不再新开窗口/抢占端口，直接复用。
 	if info, acquired := acquireInstance(portNum); !acquired {
 		url := instanceURLOf(info)
@@ -185,13 +192,13 @@ func startServe(openDesktop bool) {
 
 	engine = newEngine()
 	port := strconv.Itoa(portNum)
-	_ = portSource
 	// 安全加固：生成本地令牌；REST 只监听回环地址，且所有 /api 请求必须带令牌。
 	token := localToken()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", handleHealth)
 	mux.HandleFunc("/api/task", handleTask)
+	mux.HandleFunc("/api/task/cancel", handleTaskCancel)
 	mux.HandleFunc("/api/goal", handleGoal)
 	mux.HandleFunc("/api/snapshot", handleSnapshot)
 	mux.HandleFunc("/api/screenshot", handleScreenshot)
@@ -230,7 +237,15 @@ func startServe(openDesktop bool) {
 	fmt.Println("关闭方式: 关闭浏览器窗口，或运行 sight-browse quit，或在应用按 Cmd+Q")
 	// 安全加固：只绑定回环地址，且所有 /api 请求强制校验令牌。
 	// 不再使用 withCORS 的 Access-Control-Allow-Origin: *（同源本地调用无需 CORS）。
-	srv := &http.Server{Addr: "127.0.0.1:" + port, Handler: withAuth(mux, token)}
+	// 超时只约束「读请求」，不约束 handler 执行时间：
+	// 浏览器任务可能跑几十分钟，WriteTimeout 保持 0 以免长任务响应被掐断。
+	srv := &http.Server{
+		Addr:              "127.0.0.1:" + port,
+		Handler:           withAuth(mux, token),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	activeServer = srv
 	setupGracefulShutdown(srv)
 	// 浏览器窗口被用户关闭后，让服务自动退出（否则进程会一直留后台，表现为"关不掉"）。
@@ -249,10 +264,14 @@ func watchBrowserClosed(srv *http.Server) {
 	for {
 		time.Sleep(2 * time.Second)
 		d, ok := engine.driver.(*PwGoDriver)
-		if !ok || !d.started || d.page == nil {
+		if !ok {
 			continue
 		}
-		if d.page.IsClosed() {
+		p, ok := d.activePage()
+		if !ok {
+			continue
+		}
+		if p.IsClosed() {
 			fmt.Println("检测到浏览器窗口已关闭，正在退出…")
 			shutdownAll(srv)
 			return
@@ -301,14 +320,52 @@ func handleTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var task Task
-	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := json.Unmarshal(body, &task); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if task.ID == "" {
 		task.ID = hashString(mustJSON(task) + fmt.Sprint(len(task.Steps)))
 	}
+	// 只有请求里没有 options（或空对象）时才套默认值；
+	// 显式传四个 false 的客户端应保留其关闭行为。
+	var probe map[string]json.RawMessage
+	if json.Unmarshal(body, &probe) == nil {
+		raw, has := probe["options"]
+		trimmed := strings.TrimSpace(string(raw))
+		if !has || trimmed == "" || trimmed == "null" || trimmed == "{}" {
+			task.Options = DefaultOptions()
+		}
+	}
 	writeJSON(w, engine.Execute(task))
+}
+
+// handleTaskCancel 取消后台任务：POST {"task_id":"..."}。
+func handleTaskCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		TaskID string `json:"task_id"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.TaskID) == "" {
+		http.Error(w, "需要 task_id", http.StatusBadRequest)
+		return
+	}
+	status, ok := engine.CancelTask(strings.TrimSpace(req.TaskID))
+	if !ok {
+		writeJSON(w, map[string]interface{}{"ok": false, "error": "未找到任务 " + req.TaskID, "code": "TASK_NOT_FOUND"})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "task_id": req.TaskID, "status": status})
 }
 
 // handleGoal 接收一句话目标，编译并执行。
@@ -318,6 +375,7 @@ func handleGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req GoalRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -352,6 +410,24 @@ func cmdGoal() {
 	if len(os.Args) > 4 {
 		sid = os.Args[4]
 	}
+	// 已有常驻实例时转发过去：复用同一个浏览器/登录态，
+	// 避免第二个进程再启动一个 Chromium 抢占同一个 profile 目录而失败。
+	if info := findRunningInstance(); info != nil {
+		if info.Port > 0 {
+			// 常驻实例可能通过 BF_PORT 启动在别的端口，转发时以实例实际端口为准。
+			os.Setenv("SIGHT_BROWSE_URL", fmt.Sprintf("http://127.0.0.1:%d", info.Port))
+		}
+		body, _ := json.Marshal(GoalRequest{Goal: goal, URL: url, SessionID: sid})
+		if res, err := agentHTTP(http.MethodPost, "/api/goal", body, 30*time.Minute); err == nil {
+			fmt.Println(formatGoalProxyResult(res))
+			if ok, _ := res["ok"].(bool); !ok {
+				os.Exit(1)
+			}
+			return
+		} else {
+			fmt.Fprintln(os.Stderr, "转发到常驻实例失败，改为本进程执行:", err)
+		}
+	}
 	eng := newEngine()
 	out, isErr := runGoal(GoalRequest{Goal: goal, URL: url, SessionID: sid}, eng)
 	fmt.Println(out)
@@ -362,6 +438,30 @@ func cmdGoal() {
 	if isErr {
 		os.Exit(1)
 	}
+}
+
+// formatGoalProxyResult 把常驻实例 /api/goal 的 JSON 响应渲染成与本地 runGoal 相近的可读文本。
+func formatGoalProxyResult(res map[string]interface{}) string {
+	compiled := jMap(res["compiled"])
+	result := jMap(res["result"])
+	if result == nil {
+		return "无法理解目标：" + jStr(res, "error")
+	}
+	final := jMap(result["final"])
+	metrics := jMap(result["metrics"])
+	var b strings.Builder
+	fmt.Fprintf(&b, "目标: %s\n意图: %s | 编译来源: %s | 编译token: %v\n",
+		jStr(compiled, "goal"), jStr(compiled, "intent"), jStr(compiled, "source"), compiled["compile_tokens"])
+	fmt.Fprintf(&b, "成功: %v | 最终页面: %s\n", jBool(result, "success"), jStr(final, "url"))
+	fmt.Fprintf(&b, "token: %v → %v (省 %.0f%%)\n精简结果:\n%s",
+		metrics["traditional_tokens"], metrics["engine_tokens"], metrics["saved_pct"], jStr(final, "compact_json"))
+	if msg := jStr(result, "error"); msg != "" {
+		b.WriteString("\n错误: " + msg)
+	}
+	if trust := jMap(result["trust"]); trust != nil && jStr(trust, "status") != "ok" {
+		b.WriteString("\n合规状态: " + jStr(trust, "status") + " - " + jStr(trust, "message"))
+	}
+	return b.String()
 }
 
 // handleSnapshot 返回当前会话的精简页面（agent 观察用）。
@@ -403,11 +503,15 @@ func handleTool(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	content, isErr := handleMCPToolCall(req.Name, req.Arguments)
-	writeJSON(w, map[string]interface{}{"content": content, "isError": isErr})
+	content, structured, isErr := handleMCPToolCall(req.Name, req.Arguments)
+	writeJSON(w, map[string]interface{}{"content": content, "isError": isErr, "structuredContent": structured})
 }
 
 func handleClose(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
 	writeJSON(w, map[string]bool{"ok": true})
 	go func() {
 		time.Sleep(100 * time.Millisecond)

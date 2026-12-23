@@ -68,12 +68,17 @@ async function poll(){
   if(!done) setTimeout(poll, 700);
 }
 async function decide(decision){
-  const r = await fetch('/api/approval', {
-    method:'POST', headers:Object.assign({'Content-Type':'application/json'}, AUTH_HEADERS),
-    body: JSON.stringify({decision})
-  });
-  const d = await r.json();
-  document.getElementById('info').textContent = d.ok ? '已记录你的决定，任务继续执行。' : ('操作失败: ' + d);
+  try{
+    const r = await fetch('/api/approval', {
+      method:'POST', headers:Object.assign({'Content-Type':'application/json'}, AUTH_HEADERS),
+      body: JSON.stringify({decision})
+    });
+    let d;
+    try { d = await r.json(); } catch(e) { d = {ok:false, error:'HTTP ' + r.status}; }
+    document.getElementById('info').textContent = d.ok ? '已记录你的决定，任务继续执行。' : ('操作失败: ' + (d.error || JSON.stringify(d)));
+  }catch(e){
+    document.getElementById('info').textContent = '提交失败: ' + e;
+  }
   document.getElementById('btns').style.display = 'none';
   done = true;
   setTimeout(()=>window.close(), 900);

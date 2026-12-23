@@ -106,6 +106,7 @@ func (d *PwGoDriver) NewTab(url string) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
+	d.installDialogHandler(p)
 	if url != "" && url != "about:blank" {
 		waitUntil := playwright.WaitUntilState("domcontentloaded")
 		if _, err := p.Goto(url, playwright.PageGotoOptions{WaitUntil: &waitUntil}); err != nil {
@@ -114,6 +115,7 @@ func (d *PwGoDriver) NewTab(url string) (*Page, error) {
 		}
 	}
 	d.page = p
+	d.bindActivePageLocked(p)
 	return d.buildPageFrom(p)
 }
 
@@ -131,6 +133,7 @@ func (d *PwGoDriver) SelectTab(index int) (*Page, error) {
 	p := pages[index]
 	_ = p.BringToFront()
 	d.page = p
+	d.bindActivePageLocked(p)
 	return d.buildPageFrom(p)
 }
 
@@ -163,8 +166,12 @@ func (d *PwGoDriver) CloseTab(index int) (*Page, error) {
 		}
 	}
 	if d.page == nil {
+		if d.activeSession != "" && d.sessionTabs != nil {
+			delete(d.sessionTabs, d.activeSession)
+		}
 		return &Page{}, nil
 	}
+	d.bindActivePageLocked(d.page)
 	return d.buildPageFrom(d.page)
 }
 

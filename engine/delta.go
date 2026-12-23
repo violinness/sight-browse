@@ -26,17 +26,38 @@ func elementKey(e Element) string {
 	return e.Role + "|" + e.Tag + "|" + e.Name + "|" + e.Placeholder
 }
 
+// elementKeyMap 把元素列表按键索引：同页重复元素（如两个同名"删除"按钮）
+// 用出现序号区分，避免 map 键碰撞导致增量统计漏元素。
+func elementKeyMap(elements []Element) map[string]Element {
+	out := make(map[string]Element, len(elements))
+	seen := map[string]int{}
+	for _, el := range elements {
+		k := elementKey(el)
+		seen[k]++
+		if n := seen[k]; n > 1 {
+			k = fmt.Sprintf("%s#%d", k, n)
+		}
+		out[k] = el
+	}
+	return out
+}
+
 func elementSig(e Element) string {
-	return e.Text + "|" + e.Href
+	ck := ""
+	if e.Checked != nil {
+		if *e.Checked {
+			ck = "1"
+		} else {
+			ck = "0"
+		}
+	}
+	return e.Text + "|" + e.Href + "|" + e.Value + "|" + ck
 }
 
 // computeDelta 对比上次元素集合与本次快照，产出增量。
 // prev 为 nil 表示首次观察，返回 First=true。
 func computeDelta(prev map[string]Element, prevURL string, snap PageSnapshot) *SnapshotDelta {
-	cur := make(map[string]Element, len(snap.Elements))
-	for _, el := range snap.Elements {
-		cur[elementKey(el)] = el
-	}
+	cur := elementKeyMap(snap.Elements)
 	d := &SnapshotDelta{Total: len(snap.Elements), PreviousURL: prevURL}
 	if prev == nil {
 		d.First = true
@@ -84,7 +105,7 @@ func sortDeltaElements(es []Element) {
 func compactSnapshotJSON(url string, el []Element) string {
 	ces := make([]compactElement, 0, len(el))
 	for _, e := range el {
-		ces = append(ces, compactElement{I: e.ID, R: e.Role, N: e.Name, P: e.Placeholder, T: e.Text})
+		ces = append(ces, compactElement{I: e.ID, R: e.Role, N: e.Name, P: e.Placeholder, T: e.Text, V: e.Value, C: e.Checked})
 	}
 	return mustJSON(struct {
 		U string           `json:"u"`
@@ -109,10 +130,7 @@ func (e *Engine) ObserveSnapshotDelta(id string) (PageSnapshot, *SnapshotDelta, 
 	prev := sess.deltaElems
 	prevURL := sess.deltaURL
 	d := computeDelta(prev, prevURL, snap)
-	next := make(map[string]Element, len(snap.Elements))
-	for _, el := range snap.Elements {
-		next[elementKey(el)] = el
-	}
+	next := elementKeyMap(snap.Elements)
 	sess.deltaElems = next
 	sess.deltaURL = snap.URL
 	e.mu.Unlock()
@@ -137,6 +155,12 @@ func deltaElementLine(prefix string, el Element) string {
 	extra := ""
 	if el.Text != "" && el.Text != label && len(el.Text) <= 80 {
 		extra = "（" + el.Text + "）"
+	}
+	if el.Value != "" && el.Value != label && len(el.Value) <= 40 {
+		extra += " 值=" + el.Value
+	}
+	if el.Checked != nil {
+		extra += fmt.Sprintf(" 勾选=%v", *el.Checked)
 	}
 	return fmt.Sprintf("%s [%s] %s%s", prefix, kind, label, extra)
 }

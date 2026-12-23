@@ -1,0 +1,129 @@
+package main
+
+// maxSnapshotNodes 限制一次快照返回的元素总数（跨所有 frame），避免超大页面撑爆 token。
+const maxSnapshotNodes = 600
+
+// snapshotJS 在页面里构建给 Agent 看的精简结构（替代原先简单的 querySelectorAll）：
+//   - 推断语义角色（显式 role 优先，否则按标签/类型推断），只保留有意义的元素；
+//   - 穿透 open shadow root；
+//   - 用 checkVisibility 判断真实可见性（含祖先 display:none / visibility / opacity）；
+//   - 附带可访问名、当前值、勾选/禁用状态、链接地址、下拉框选项；
+//   - 给每个元素分配稳定的 data-sb-ref（e12 形式），后续 click/input 可直接按 ref 定位；
+//     传入 prefix 时（iframe 场景，如 "f2:"）生成带前缀的引用，保证跨 frame 唯一。
+//
+// 返回值是记录数组，字段用短名以节省 token。
+const snapshotJS = `(prefix) => {
+  prefix = prefix || '';
+  const REF = 'data-sb-ref';
+  const MAX_ELEMENTS = 400;
+  if (!window.__sbRefSeq) window.__sbRefSeq = 0;
+  const clean = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
+  // jsdom 等环境没有 innerText，统一回退到 textContent。
+  const txt = (el) => clean(el.innerText != null ? el.innerText : el.textContent, 80);
+  const VALUE_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'listbox', 'spinbutton', 'slider']);
+  const implicitRole = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (tag === 'a') return el.hasAttribute('href') ? 'link' : '';
+    if (tag === 'button') return 'button';
+    if (tag === 'input') {
+      if (type === 'hidden') return '';
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'range') return 'slider';
+      if (type === 'number') return 'spinbutton';
+      if (type === 'search') return 'searchbox';
+      if (type === 'button' || type === 'submit' || type === 'reset' || type === 'image' || type === 'file') return 'button';
+      return 'textbox';
+    }
+    if (tag === 'select') return el.multiple ? 'listbox' : 'combobox';
+    if (tag === 'textarea') return 'textbox';
+    if (tag === 'img') return el.getAttribute('alt') ? 'img' : '';
+    if (/^h[1-6]$/.test(tag)) return 'heading';
+    if (tag === 'main') return 'main';
+    if (tag === 'nav') return 'navigation';
+    if (tag === 'header') return 'banner';
+    if (tag === 'footer') return 'contentinfo';
+    if (tag === 'aside') return 'complementary';
+    if (tag === 'form') return 'form';
+    if (tag === 'table') return 'table';
+    if (tag === 'summary') return 'button';
+    if (tag === 'details') return 'group';
+    if (tag === 'dialog') return 'dialog';
+    if (tag === 'iframe') return 'iframe';
+    return '';
+  };
+  const nameOf = (el, role) => {
+    const doc = el.ownerDocument;
+    const lb = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+      .map((id) => { const t = doc.getElementById(id); return t ? txt(t) : ''; }).join(' ');
+    if (lb.trim()) return clean(lb, 80);
+    const al = el.getAttribute('aria-label');
+    if (al) return clean(al, 80);
+    if (el.id) {
+      const lab = doc.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (lab) return txt(lab);
+    }
+    const wrap = el.closest('label');
+    if (wrap) return txt(wrap);
+    if (role === 'img') return clean(el.getAttribute('alt'), 80);
+    const ph = el.getAttribute('placeholder');
+    if (ph) return clean(ph, 80);
+    const title = el.getAttribute('title');
+    if (title) return clean(title, 80);
+    return clean(el.innerText || el.value || el.textContent, 80);
+  };
+  const isVisible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    try {
+      if (typeof el.checkVisibility === 'function') {
+        return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      }
+    } catch (e) {}
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+  };
+  const out = [];
+  const seen = new Set();
+  const visit = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (out.length >= MAX_ELEMENTS) return;
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const shadow = el.shadowRoot;
+      const role = ((el.getAttribute('role') || '') || implicitRole(el)).toLowerCase();
+      if (!role || role === 'presentation' || role === 'none' || role === 'generic') {
+        if (shadow) visit(shadow);
+        continue;
+      }
+      if (!isVisible(el)) {
+        if (shadow) visit(shadow);
+        continue;
+      }
+      let ref = el.getAttribute(REF);
+      if (!ref) {
+        ref = prefix + 'e' + (++window.__sbRefSeq);
+        el.setAttribute(REF, ref);
+      }
+      const rec = {
+        r: ref, ro: role, tag: el.tagName.toLowerCase(), n: nameOf(el, role),
+        ph: clean(el.getAttribute('placeholder'), 60),
+        ty: clean(el.getAttribute('type'), 20),
+        href: clean(el.getAttribute('href'), 120),
+        dis: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+      };
+      if (VALUE_ROLES.has(role) && typeof el.value === 'string' && el.value) rec.v = clean(el.value, 60);
+      if (role === 'checkbox' || role === 'radio' || role === 'switch') rec.ck = !!el.checked;
+      if (rec.tag === 'select') {
+        const os = Array.from(el.options || []).map((o) => (o.value || o.text || '').trim())
+          .filter(Boolean).slice(0, 15);
+        if (os.length) rec.tx = os.join('|');
+      }
+      out.push(rec);
+      if (shadow) visit(shadow);
+    }
+  };
+  visit(document);
+  return out;
+}`

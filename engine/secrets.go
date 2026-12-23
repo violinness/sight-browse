@@ -13,6 +13,7 @@ const redacted = "***"
 var (
 	// 同时覆盖「密码: xxx」与「密码 xxx」两种自然语言写法，与 detectIntent 提取口径一致。
 	secretPattern  = regexp.MustCompile(`(?i)(密码|口令|password|passwd|pwd|secret|token|access[_-]?key)\s*[:：=]?\s*([^\s，,。；;!！?？]+)`)
+	userAccountRe  = regexp.MustCompile(`(?i)(?:用户名|账号|user|username)\s*[:：=]\s*([^\s，,。；;]+)`)
 	secretKeyWords = []string{"密码", "口令", "password", "passwd", "pwd", "secret", "token", "凭据", "credential", "验证码"}
 )
 
@@ -41,7 +42,7 @@ func collectSecrets(req GoalRequest) []string {
 		}
 	}
 	// 用户/账号也一并脱敏，避免账号出现在长期记忆里
-	if m := regexp.MustCompile(`(?i)(?:用户名|账号|user|username)\s*[:：=]\s*([^\s，,。；;]+)`).FindStringSubmatch(req.Goal); len(m) > 1 && len(m[1]) >= 2 {
+	if m := userAccountRe.FindStringSubmatch(req.Goal); len(m) > 1 && len(m[1]) >= 2 {
 		out = append(out, m[1])
 	}
 	return uniqueStrings(out)

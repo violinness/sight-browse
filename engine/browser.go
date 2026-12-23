@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -21,6 +22,8 @@ type Node struct {
 	Placeholder string
 	Type        string
 	Href        string
+	Value       string
+	Checked     *bool
 	Visible     bool
 	Enabled     bool
 	Noise       bool
@@ -42,6 +45,10 @@ type PageDriver interface {
 	Input(page *Page, node *Node, value string) error
 	Click(page *Page, node *Node, inputs map[string]string) (next *Page, err error)
 	Wait(page *Page, target string) error
+	Scroll(page *Page, target string) error
+	Select(page *Page, node *Node, value string) error
+	Press(page *Page, node *Node, key string) error
+	Hover(page *Page, node *Node) error
 	Snapshot(page *Page, compact bool) PageSnapshot
 	Screenshot(page *Page, opts ScreenshotOptions) (*ScreenshotResult, error)
 	Download(page *Page, node *Node, dir string) (string, error)
@@ -82,9 +89,38 @@ type TabDriver interface {
 	GroupTabs(group string) error
 }
 
+// SessionTabDriver 是可选能力：为每个会话绑定独立标签页。
+// 这样多个会话（多个 Agent/任务）在同一个可见窗口里各用各的标签，互不打断，
+// 切换会话也无需重新导航。
+type SessionTabDriver interface {
+	ActivateSessionTab(key string) (*Page, error)
+}
+
 // ---------- 内置模拟电商站 ----------
 
-type MockDriver struct{}
+type MockDriver struct {
+	// network 供测试注入网络捕获记录。
+	network []NetworkEntry
+}
+
+// NetworkEntries 返回注入的网络记录（支持 URL 子串过滤）。
+func (d *MockDriver) NetworkEntries(filter string, limit int) []NetworkEntry {
+	f := strings.ToLower(strings.TrimSpace(filter))
+	out := []NetworkEntry{}
+	for _, e := range d.network {
+		if f != "" && !strings.Contains(strings.ToLower(e.URL), f) {
+			continue
+		}
+		out = append(out, e)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// ClearNetworkEntries 清空注入的网络记录。
+func (d *MockDriver) ClearNetworkEntries() { d.network = nil }
 
 func (d *MockDriver) Navigate(url string) (*Page, error) {
 	switch {
@@ -106,7 +142,7 @@ func queryParam(url, key string) string {
 		return ""
 	}
 	rest := url[i+len(key)+1:]
-	if j := strings.IndexAny(rest, "&##"); j >= 0 {
+	if j := strings.IndexAny(rest, "&#"); j >= 0 {
 		rest = rest[:j]
 	}
 	return rest
@@ -363,6 +399,24 @@ func (d *MockDriver) Wait(page *Page, target string) error {
 	return fmt.Errorf("等待超时：页面上未出现 %q", target)
 }
 
+// Scroll 在模拟模式下只更新状态占位；真实滚动由 PwGoDriver 提供。
+func (d *MockDriver) Scroll(page *Page, target string) error { return nil }
+
+// Select 在模拟模式下修改选中节点的文本，供后续步骤观察。
+func (d *MockDriver) Select(page *Page, node *Node, value string) error {
+	if node == nil {
+		return fmt.Errorf("未定位到下拉框")
+	}
+	node.Text = value
+	return nil
+}
+
+// Press 在模拟模式下无实际按键行为。
+func (d *MockDriver) Press(page *Page, node *Node, key string) error { return nil }
+
+// Hover 在模拟模式下无实际悬停行为。
+func (d *MockDriver) Hover(page *Page, node *Node) error { return nil }
+
 // ---------- DOM 精简与序列化 ----------
 
 // compactField 用短 key 序列化，进一步压缩 token。
@@ -372,6 +426,8 @@ type compactElement struct {
 	N string `json:"n,omitempty"`
 	P string `json:"p,omitempty"`
 	T string `json:"t,omitempty"`
+	V string `json:"v,omitempty"`
+	C *bool  `json:"c,omitempty"`
 }
 
 // Download/Upload 在模拟模式下只返回占位，真实行为由 PwGoDriver 提供。
@@ -409,6 +465,7 @@ func (d *MockDriver) Snapshot(page *Page, compact bool) PageSnapshot {
 		kept = append(kept, Element{
 			ID: n.ID, Tag: n.Tag, Role: n.Role, Name: n.Name, Text: n.Text,
 			Placeholder: n.Placeholder, Type: n.Type, Href: n.Href,
+			Value: n.Value, Checked: n.Checked,
 			Visible: n.Visible, Enabled: n.Enabled,
 		})
 	}
@@ -418,7 +475,7 @@ func (d *MockDriver) Snapshot(page *Page, compact bool) PageSnapshot {
 	if compact {
 		ces := make([]compactElement, 0, len(kept))
 		for _, e := range kept {
-			ces = append(ces, compactElement{I: e.ID, R: e.Role, N: e.Name, P: e.Placeholder, T: e.Text})
+			ces = append(ces, compactElement{I: e.ID, R: e.Role, N: e.Name, P: e.Placeholder, T: e.Text, V: e.Value, C: e.Checked})
 		}
 		snap.CompactJSON = mustJSON(struct {
 			U string           `json:"u"`
@@ -436,7 +493,53 @@ func (d *MockDriver) Snapshot(page *Page, compact bool) PageSnapshot {
 // countCompact 返回精简后元素数量。
 func countCompact(s PageSnapshot) int { return len(s.Elements) }
 
-// sortElements 保证输出稳定（增量 hash 依赖稳定顺序）。
+// sortElements 保证输出稳定（增量 hash 依赖稳定顺序），并按 ref 的 frame/数字部分排序，
+// 避免 e10 排在 e2 前面。
 func sortElements(es []Element) {
-	sort.Slice(es, func(i, j int) bool { return es[i].ID < es[j].ID })
+	sort.Slice(es, func(i, j int) bool {
+		af, an, aok := refOrder(es[i].ID)
+		bf, bn, bok := refOrder(es[j].ID)
+		if aok && bok {
+			if af != bf {
+				return af < bf
+			}
+			return an < bn
+		}
+		return es[i].ID < es[j].ID
+	})
+}
+
+// refOrder 解析稳定引用，返回 (frame 索引, 元素序号, 是否合法)。
+// 主 frame 形如 e12；子 frame 形如 f2:e5（f2: 前缀由快照生成，可反解回 frame 索引）。
+func refOrder(s string) (int, int, bool) {
+	frame := 0
+	rest := s
+	if strings.HasPrefix(s, "f") {
+		if i := strings.IndexByte(s, ':'); i > 1 {
+			n, err := strconv.Atoi(s[1:i])
+			if err != nil {
+				return 0, 0, false
+			}
+			frame, rest = n, s[i+1:]
+		}
+	}
+	if len(rest) < 2 || rest[0] != 'e' {
+		return 0, 0, false
+	}
+	for _, r := range rest[1:] {
+		if r < '0' || r > '9' {
+			return 0, 0, false
+		}
+	}
+	n, err := strconv.Atoi(rest[1:])
+	if err != nil {
+		return 0, 0, false
+	}
+	return frame, n, true
+}
+
+// looksLikeRef 判断字符串是否是快照分配的稳定引用（e12 / f2:e5）。
+func looksLikeRef(s string) bool {
+	_, _, ok := refOrder(s)
+	return ok
 }

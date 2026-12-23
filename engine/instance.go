@@ -3,12 +3,12 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -58,20 +58,21 @@ func portInUse(port int) bool {
 	return false
 }
 
-// instanceHealthy 用本地令牌探测实例的 /api/health，确认端口确实由 sight-browse 提供服务。
-func instanceHealthy(info *instanceInfo) bool {
-	if info == nil || info.Port <= 0 {
+// healthCheck 用本地令牌探测某端口上的 /api/health，并校验响应体确实是 sight-browse。
+// 只看 HTTP 200 会把本机其它开发服务器（大多对任意路径返回 200）误认成本实例，
+// 结果是双击桌面端却"什么都不发生"。
+func healthCheck(port int, client *http.Client) bool {
+	if port <= 0 {
 		return false
 	}
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/health", info.Port), nil)
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/health", port), nil)
 	if err != nil {
 		return false
 	}
 	if tok := localToken(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	cli := &http.Client{Timeout: 1500 * time.Millisecond}
-	resp, err := cli.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return false
 	}
@@ -82,10 +83,33 @@ func instanceHealthy(info *instanceInfo) bool {
 	var body struct {
 		Engine string `json:"engine"`
 	}
-	if json.NewDecoder(resp.Body).Decode(&body) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&body) != nil {
 		return false
 	}
 	return body.Engine == "sight-browse"
+}
+
+// instanceHealthy 用本地令牌探测实例的 /api/health，确认端口确实由 sight-browse 提供服务。
+func instanceHealthy(info *instanceInfo) bool {
+	if info == nil || info.Port <= 0 {
+		return false
+	}
+	return healthCheck(info.Port, &http.Client{Timeout: 1500 * time.Millisecond})
+}
+
+// scanPortsForInstance 依次探测候选端口，返回第一个真正的 sight-browse 实例。
+func scanPortsForInstance(ports []int) *instanceInfo {
+	for _, p := range ports {
+		if !healthCheck(p, httpClient) {
+			continue
+		}
+		info := readInstance()
+		if info == nil || info.Port != p {
+			info = &instanceInfo{Port: p, Version: "existing"}
+		}
+		return info
+	}
+	return nil
 }
 
 // findRunningInstance 探测本机是否已有 sight-browse 常驻服务。
@@ -103,33 +127,17 @@ func findRunningInstance() *instanceInfo {
 	}
 
 	// 兜底：兼容没有实例锁的旧版本，扫描已知端口。
-	// 注意：/api/health 现在受本地令牌保护，裸 GET 会得到 401，必须带令牌。
-	token := localToken()
-
-	ports := []int{defaultPort, 8080, 3000, 5000}
-	for _, p := range ports {
-		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/health", p), nil)
-		if err != nil {
-			continue
+	// 注意：/api/health 受本地令牌保护，且必须校验响应体，不能只看状态码。
+	port, _ := resolvePort()
+	seen := map[int]bool{}
+	var ports []int
+	for _, p := range []int{port, defaultPort, 8080, 3000, 5000} {
+		if !seen[p] {
+			seen[p] = true
+			ports = append(ports, p)
 		}
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			continue
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			continue
-		}
-		info := readInstance()
-		if info == nil || info.Port != p {
-			info = &instanceInfo{Port: p, Version: "existing"}
-		}
-		return info
 	}
-	return nil
+	return scanPortsForInstance(ports)
 }
 
 // acquireInstance 尝试成为唯一常驻实例。
@@ -207,9 +215,4 @@ var httpClient = &http.Client{Timeout: 500 * time.Millisecond}
 // instanceURLOf 返回已运行实例的可访问地址。
 func instanceURLOf(info *instanceInfo) string {
 	return "http://127.0.0.1:" + strconv.Itoa(info.Port)
-}
-
-// isLocalURL 供静态资源判断，避免把相对路径当外链。
-func isLocalURL(s string) bool {
-	return strings.HasPrefix(s, "http://127.0.0.1") || strings.HasPrefix(s, "http://localhost")
 }

@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.6">★ Public Release v1.4.6 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.7">★ Public Release v1.4.7 · 2026.12.22 · macOS / Windows / Linux, no login required</a>
 </p>
 
 # sight-browse · A local browser runtime for AI Agents
@@ -51,17 +51,17 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 | Deliverable | Files | Purpose |
 |---|---|---|
-| **Installer** (pick one) | `sight-browse-1.4.6-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.4.6-setup.exe` (Windows) | Installs the app, CLI and MCP registration; all platforms default to branded Chromium with the project icon and a Bing start page |
-| **One Skill** | `sight-browse-1.4.6-skill.zip` | Unzip and give to your Agent so it can call the local browser |
+| **Installer** (pick one) | `sight-browse-1.4.7-mac.pkg` (macOS, auto-installs to `/Applications` + CLI to `/usr/local/bin`) or `sight-browse-1.4.7-setup.exe` (Windows) | Installs the app, CLI and MCP registration; all platforms default to branded Chromium with the project icon and a Bing start page |
+| **One Skill** | `sight-browse-1.4.7-skill.zip` | Unzip and give to your Agent so it can call the local browser |
 
 1. Install the package (macOS: run `.pkg` for an automatic install to `/Applications` + `/usr/local/bin`; Windows: run `.exe`). All platforms default to branded Chromium (Dock/taskbar show the Sight Browse project icon; start page is Bing, reachable in China and abroad). Missing browser runtimes are downloaded on first launch (with automatic mirror fallback); force a specific engine with `BF_BROWSER=edge` or `BF_BROWSER=chromium`.
-2. Give `sight-browse-1.4.6-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
+2. Give `sight-browse-1.4.7-skill.zip` to your Agent. The installer already registers MCP for WorkBuddy / Claude / Cursor / Windsurf — restart the Agent to discover the tools.
 3. Double-click **Sight Browse** to open a normal Sight Browse window with the project icon and Bing start page with an address bar and tabs. You can browse manually; when the Agent runs a task, it operates in **that same visible window**.
 
 > macOS ad-hoc builds are not notarized: if prompted "developer cannot be verified", right-click → **Open**.
 > You can also export the exact bundled Skill anytime with `sight-browse skill [directory]`.
 
-**Linux:** grab `sight-browse-1.4.6-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
+**Linux:** grab `sight-browse-1.4.7-linux`, run `./sight-browse install`, then `./sight-browse desktop`.
 
 ---
 
@@ -69,7 +69,7 @@ A **single-binary** browser execution engine. An Agent states a goal in one sent
 
 ### A. Skill (simplest)
 
-Install `sight-browse-1.4.6-skill.zip` into the Agent's skills directory, then:
+Install `sight-browse-1.4.7-skill.zip` into the Agent's skills directory, then:
 
 ```bash
 python3 scripts/sight.py goal "Search for MacBook and list prices"
@@ -92,6 +92,8 @@ The script auto-detects the local binary; no MCP configuration needed. Supports 
 }
 ```
 
+MCP clients negotiating protocol `2025-06-18` or newer also receive `structuredContent` (`{ok, tool, data}` / `{ok:false, error:{code, message}}`); older `2024-11-05` clients keep receiving plain text only.
+
 | Tool | Purpose |
 |---|---|
 | **`browse_goal`** | **Preferred**: one natural-language goal, compiled and executed by the engine |
@@ -101,6 +103,9 @@ The script auto-detects the local binary; no MCP configuration needed. Supports 
 | `browse_trust_status` | Read-only view of consent and compliance policy |
 | `browse_tabs` / `browse_tabs_read` | Tab management and one-call cross-tab aggregation (like `@chrome`) |
 | `browse_file` | File download / upload |
+| `browse_network` | Captured XHR/fetch/document responses (URL, status, JSON/text body) to read API data directly |
+| `browse_task_status` | Status/result of background tasks submitted with `browse_run_task` + `async: true` (queued / running / cancelling / done / failed / cancelled) |
+| `browse_task_cancel` | Cancel a background task: queued tasks stop immediately, running tasks stop after the current step |
 
 ### C. REST API
 
@@ -143,7 +148,7 @@ Supported intents: search, search + extract prices, search + open detail, login,
 }
 ```
 
-`target` uses **semantic names** (element text, placeholder, aria-label), not CSS selectors. `action` supports `navigate` / `input` / `click` / `wait` / `scroll` / `extract` / `tabs` / `tab_open` / `tab_select` / `tab_close` / `tabs_read` / `tab_group` / `download` / `upload`.
+`target` uses **semantic names** (element text, placeholder, aria-label) or a **stable ref** from a previous snapshot (e.g. `e12`), not CSS selectors. `action` supports `navigate` / `input` / `click` / `wait` / `scroll` / `extract` / `select` / `press` / `hover` / `tabs` / `tab_open` / `tab_select` / `tab_close` / `tabs_read` / `tab_group` / `download` / `upload`. A `click` step can set `"accept_dialog": true` to accept a `confirm`/`alert` (dialogs are dismissed by default and reported in the step detail).
 
 ---
 

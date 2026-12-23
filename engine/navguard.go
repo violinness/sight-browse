@@ -7,8 +7,10 @@ import (
 )
 
 // agentNavigationActive 仅在 Agent 任务执行期间为 true：
-// 期间所有文档导航都必须通过逐站授权/robots 校验，阻断 Agent 触发的链接点击、重定向与弹窗绕行；
-// 用户手动浏览（含新标签页搜索、地址栏输入）不受此拦截，保持普通浏览器体验。
+// 期间所有文档导航都必须通过逐站授权校验（robots 由 CheckAccess 在 Navigate 前处理），
+// 阻断 Agent 触发的链接点击、重定向与弹窗绕行。
+// 注意：请求层无法区分「Agent 触发」与「用户在任务执行期间手动输入」，
+// 因此任务执行期间用户的手动导航同样会被拦截；任务结束后立即恢复普通浏览体验。
 var agentNavigationActive atomic.Bool
 
 // installNavigationGuard 在浏览器上下文的请求层前置拦截导航，

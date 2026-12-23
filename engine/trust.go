@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -56,7 +57,19 @@ type TrustStore struct {
 	config   TrustConfig
 	lastPace time.Time
 	client   *http.Client
+	fileMod  time.Time // trust.json 最近一次加载时的修改时间（用于热加载）
+
+	robotsMu sync.Mutex
+	robots   map[string]robotsCacheEntry // origin -> 已解析的 robots 规则
 }
+
+// robotsCacheEntry 缓存一个站点的 robots 规则，避免每次导航都重新抓取。
+type robotsCacheEntry struct {
+	groups    map[string][]robotsRule
+	fetchedAt time.Time
+}
+
+const robotsCacheTTL = 5 * time.Minute
 
 var globalTrust = func() *TrustStore {
 	t, _ := LoadTrust()
@@ -67,11 +80,8 @@ func trustFile() (string, error) {
 	if p := os.Getenv("BF_TRUST_FILE"); p != "" {
 		return p, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(home, ".sight-browse")
+	// 与其它配置一致使用 configDir()，这样 BF_CONFIG_DIR / 测试隔离（configDirOverride）对 trust.json 同样生效。
+	dir := configDir()
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -92,10 +102,13 @@ func defaultTrustConfig() TrustConfig {
 // LoadTrust 读取用户授权配置；不存在时返回默认（逐站授权开启）。
 func LoadTrust() (*TrustStore, error) {
 	cfg := defaultTrustConfig()
-	p, err := trustFile()
-	if err == nil {
+	fileMod := time.Time{}
+	if p, err := trustFile(); err == nil {
 		if b, readErr := os.ReadFile(p); readErr == nil {
 			_ = json.Unmarshal(b, &cfg)
+			if st, statErr := os.Stat(p); statErr == nil {
+				fileMod = st.ModTime()
+			}
 		}
 	}
 	if cfg.Allow == nil {
@@ -114,9 +127,66 @@ func LoadTrust() (*TrustStore, error) {
 		cfg.ApprovalTimeoutSec = 120
 	}
 	return &TrustStore{
-		config: cfg,
-		client: &http.Client{Timeout: 3 * time.Second},
+		config:  cfg,
+		client:  &http.Client{Timeout: 3 * time.Second},
+		fileMod: fileMod,
 	}, nil
+}
+
+// reloadConfigLocked 从磁盘重新读取 trust.json 并套用默认值。调用方必须持有 t.mu。
+// 读取或解析失败时保留当前内存配置（不能因为外部写到一半就重置成默认拒绝所有站点）。
+func (t *TrustStore) reloadConfigLocked() bool {
+	p, err := trustFile()
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	cfg := defaultTrustConfig()
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return false
+	}
+	if cfg.Allow == nil {
+		cfg.Allow = map[string]DomainGrant{}
+	}
+	if cfg.SkipRobots == nil {
+		cfg.SkipRobots = map[string]bool{}
+	}
+	if cfg.MinStepIntervalMS < minPace {
+		cfg.MinStepIntervalMS = defaultPace
+	}
+	if cfg.MaxStepsPerTask <= 0 {
+		cfg.MaxStepsPerTask = 60
+	}
+	if cfg.ApprovalTimeoutSec <= 0 {
+		cfg.ApprovalTimeoutSec = 120
+	}
+	t.config = cfg
+	if st, statErr := os.Stat(p); statErr == nil {
+		t.fileMod = st.ModTime()
+	}
+	return true
+}
+
+// ReloadIfChanged 在 trust.json 被外部修改（用户在另一个进程里执行 allow/deny）后热加载，
+// 让常驻实例无需重启即可生效。
+func (t *TrustStore) ReloadIfChanged() bool {
+	p, err := trustFile()
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !st.ModTime().After(t.fileMod) {
+		return false
+	}
+	return t.reloadConfigLocked()
 }
 
 // Save 写回配置，权限 0600。
@@ -131,10 +201,24 @@ func (t *TrustStore) Save() error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(p, b, 0600); err != nil {
+	// 原子写入：先写同目录临时文件再 rename，避免热加载读到半截 JSON。
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
 		return err
 	}
-	return os.Chmod(p, 0600)
+	if err := os.Chmod(tmp, 0600); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Chmod(p, 0600)
+	if st, err := os.Stat(p); err == nil {
+		t.fileMod = st.ModTime()
+	}
+	return nil
 }
 
 // normalizeDomain 统一域名大小写并去掉端口与首尾点。
@@ -263,6 +347,8 @@ func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
 
 // CheckAccess 按「逐站授权 → robots.txt」顺序决策是否允许访问该 URL。
 func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
+	// 用户可能在另一个进程里刚执行过 allow/deny：先热加载，避免常驻实例一直用旧配置。
+	t.ReloadIfChanged()
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
 		return AccessDecision{Allowed: false, Reason: "无效的 URL: " + rawURL}
@@ -313,32 +399,41 @@ func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 type robotsRule struct {
 	allow bool
 	path  string
+	re    *regexp.Regexp // 由 path 编译而来，支持 robots.txt 的 * 与结尾 $ 通配
+}
+
+// compileRobotsPattern 把 robots.txt 的路径模式编译成锚定正则：
+// `*` 匹配任意字符序列，结尾 `$` 表示必须匹配到路径末尾（RFC 9309）。
+func compileRobotsPattern(path string) *regexp.Regexp {
+	anchored := strings.HasSuffix(path, "$")
+	if anchored {
+		path = strings.TrimSuffix(path, "$")
+	}
+	parts := strings.Split(path, "*")
+	var b strings.Builder
+	b.WriteString("^")
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteString(".*")
+		}
+		b.WriteString(regexp.QuoteMeta(part))
+	}
+	if anchored {
+		b.WriteString("$")
+	}
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		return nil
+	}
+	return re
 }
 
 // robotsAllowed 解析并应用 Robots Exclusion Protocol；SightBrowse 专属组优先于 * 组。
 func (t *TrustStore) robotsAllowed(u *url.URL) (bool, string, error) {
-	robotsURL := fmt.Sprintf("%s://%s/robots.txt", u.Scheme, u.Host)
-	req, err := http.NewRequest(http.MethodGet, robotsURL, nil)
+	groups, err := t.robotsGroups(u)
 	if err != nil {
 		return true, "", err
 	}
-	req.Header.Set("User-Agent", trustUAFlag)
-	resp, err := t.client.Do(req)
-	if err != nil {
-		return true, "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
-		return true, "", nil
-	}
-	if resp.StatusCode >= 400 {
-		return true, "", fmt.Errorf("robots status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	if err != nil {
-		return true, "", err
-	}
-	groups := parseRobots(string(body))
 	path := u.RequestURI()
 	if path == "" {
 		path = "/"
@@ -351,22 +446,73 @@ func (t *TrustStore) robotsAllowed(u *url.URL) (bool, string, error) {
 	allow := true
 	matched := ""
 	for _, r := range rules {
-		if strings.HasPrefix(path, r.path) && len(r.path) > bestLen {
+		if r.re == nil || !r.re.MatchString(path) {
+			continue
+		}
+		// 最长匹配优先；等长时 Allow 优先。
+		if len(r.path) > bestLen || (len(r.path) == bestLen && r.allow) {
 			bestLen = len(r.path)
 			allow = r.allow
-			matched = r.path
-		} else if strings.HasPrefix(path, r.path) && len(r.path) == bestLen && r.allow {
-			allow = true
 			matched = r.path
 		}
 	}
 	return allow, matched, nil
 }
 
+// robotsGroups 返回某站点的 robots 规则，按 origin 缓存 robotsCacheTTL 时间。
+func (t *TrustStore) robotsGroups(u *url.URL) (map[string][]robotsRule, error) {
+	origin := u.Scheme + "://" + u.Host
+	t.robotsMu.Lock()
+	if e, ok := t.robots[origin]; ok && time.Since(e.fetchedAt) < robotsCacheTTL {
+		t.robotsMu.Unlock()
+		return e.groups, nil
+	}
+	t.robotsMu.Unlock()
+
+	groups, err := t.fetchRobots(u)
+	if err != nil {
+		return nil, err
+	}
+	t.robotsMu.Lock()
+	if t.robots == nil {
+		t.robots = map[string]robotsCacheEntry{}
+	}
+	t.robots[origin] = robotsCacheEntry{groups: groups, fetchedAt: time.Now()}
+	t.robotsMu.Unlock()
+	return groups, nil
+}
+
+// fetchRobots 从网络抓取并解析 robots.txt。
+func (t *TrustStore) fetchRobots(u *url.URL) (map[string][]robotsRule, error) {
+	robotsURL := fmt.Sprintf("%s://%s/robots.txt", u.Scheme, u.Host)
+	req, err := http.NewRequest(http.MethodGet, robotsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", trustUAFlag)
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		return map[string][]robotsRule{}, nil
+	}
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("robots status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return nil, err
+	}
+	return parseRobots(string(body)), nil
+}
+
 func parseRobots(text string) map[string][]robotsRule {
 	groups := map[string][]robotsRule{}
 	current := []string{"*"}
 	started := false
+	seenRules := false
 	for _, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(raw)
 		if i := strings.Index(line, "#"); i >= 0 {
@@ -383,24 +529,28 @@ func parseRobots(text string) map[string][]robotsRule {
 		val := strings.TrimSpace(line[colon+1:])
 		switch key {
 		case "user-agent":
-			if !started {
-				started = true
+			// 规则之后出现的 User-agent 行开启新的一组，不能把上一组的 agent 继续累积进来。
+			if !started || seenRules {
 				current = []string{}
+				seenRules = false
+				started = true
 			}
 			current = append(current, strings.ToLower(val))
 		case "disallow":
 			if val == "" {
 				continue
 			}
+			seenRules = true
 			for _, agent := range current {
-				groups[agent] = append(groups[agent], robotsRule{allow: false, path: val})
+				groups[agent] = append(groups[agent], robotsRule{allow: false, path: val, re: compileRobotsPattern(val)})
 			}
 		case "allow":
 			if val == "" {
 				continue
 			}
+			seenRules = true
 			for _, agent := range current {
-				groups[agent] = append(groups[agent], robotsRule{allow: true, path: val})
+				groups[agent] = append(groups[agent], robotsRule{allow: true, path: val, re: compileRobotsPattern(val)})
 			}
 		default:
 			// sitemap / crawl-delay 等忽略
@@ -511,11 +661,11 @@ func (t *TrustStore) Summary() TrustSummary {
 
 // ApprovalAllows 检查该域名该敏感操作是否已获长期批准。
 func (t *TrustStore) ApprovalAllows(domain, keyword string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.config.ApprovalDisabled {
 		return true
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	for _, a := range t.config.ApprovedActions {
 		if a.Domain == domain && a.Keyword == keyword {
 			return true

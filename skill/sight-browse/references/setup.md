@@ -10,15 +10,15 @@ single `sight-browse` binary (`sight-browse agent ...`). Installing the app is e
 
 Download the platform package from GitHub Releases:
 
-- macOS: `sight-browse-1.4.6-mac.pkg` (universal — Apple silicon + Intel; installs to
+- macOS: `sight-browse-1.4.7-mac.pkg` (universal — Apple silicon + Intel; installs to
   `/Applications` and `/usr/local/bin`)
-- Windows: `sight-browse-1.4.6-setup.exe` (native installer)
-- Linux: `sight-browse-1.4.6-linux` (single binary)
+- Windows: `sight-browse-1.4.7-setup.exe` (native installer)
+- Linux: `sight-browse-1.4.7-linux` (single binary)
 
 ### macOS one-line install (recommended)
 
 ```bash
-curl -L -o /tmp/sight-browse-1.4.6-mac.pkg https://github.com/violinness/sight-browse/releases/download/v1.4.6/sight-browse-1.4.6-mac.pkg && sudo installer -pkg /tmp/sight-browse-1.4.6-mac.pkg -target /
+curl -L -o /tmp/sight-browse-1.4.7-mac.pkg https://github.com/violinness/sight-browse/releases/download/v1.4.7/sight-browse-1.4.7-mac.pkg && sudo installer -pkg /tmp/sight-browse-1.4.7-mac.pkg -target /
 ```
 
 Then launch the app once (or run `sight-browse install`) to write the CLI, register MCP
@@ -38,7 +38,7 @@ sight-browse version
 sight-browse agent find
 ```
 
-Expected: `sight-browse 1.4.6 ...` and `{"ok": true, "binary": "..."}`.
+Expected: `sight-browse 1.4.7 ...` and `{"ok": true, "binary": "..."}`.
 
 ## Binary locations
 

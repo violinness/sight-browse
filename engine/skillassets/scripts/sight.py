@@ -34,11 +34,26 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 CONFIG_PATH = os.path.expanduser("~/.sight-browse/config.json")
+
+IS_WINDOWS = os.name == "nt"
+CREATE_NO_WINDOW = 0x08000000
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+
+
+def _spawn_kwargs(new_group=False):
+    """启动子进程的额外参数：Windows 上禁止弹出 console 窗口，保持无感。"""
+    if not IS_WINDOWS:
+        return {"start_new_session": True} if new_group else {}
+    flags = CREATE_NO_WINDOW
+    if new_group:
+        flags |= CREATE_NEW_PROCESS_GROUP
+    return {"creationflags": flags}
 
 
 def _configured_port():
@@ -112,27 +127,34 @@ class MCPClient:
         self.proc = subprocess.Popen(
             [binary, "mcp"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, env=env, bufsize=1,
+            text=True, env=env, bufsize=1, **_spawn_kwargs(),
         )
         self.req_id = 0
 
-    def call(self, method, params=None):
+    def call(self, method, params=None, timeout=1800):
         self.req_id += 1
         req = {"jsonrpc": "2.0", "id": self.req_id, "method": method}
         if params is not None:
             req["params"] = params
         self.proc.stdin.write(json.dumps(req, ensure_ascii=False) + "\n")
         self.proc.stdin.flush()
-        while True:
-            line = self.proc.stdout.readline()
-            if not line:
-                raise RuntimeError("sight-browse 无响应（可能未运行 init）")
-            try:
-                resp = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if resp.get("id") == self.req_id:
-                return resp
+        # 看门狗：子进程卡死时杀掉它，避免 readline 永久阻塞。
+        watchdog = threading.Timer(timeout, self.proc.kill)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            while True:
+                line = self.proc.stdout.readline()
+                if not line:
+                    raise RuntimeError("sight-browse 无响应（可能未运行 init）")
+                try:
+                    resp = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if resp.get("id") == self.req_id:
+                    return resp
+        finally:
+            watchdog.cancel()
 
     def tool(self, name, arguments):
         resp = self.call("tools/call", {"name": name, "arguments": arguments})
@@ -170,7 +192,8 @@ def rest_task(task):
         SERVE_URL + "/api/task",
         data=json.dumps(task, ensure_ascii=False).encode("utf-8"),
         headers=dict({"Content-Type": "application/json"}, **auth_headers()), method="POST")
-    with urllib.request.urlopen(req, timeout=120) as r:
+    # 浏览器任务可能跑很久（页面加载、人工审批），超时给足 30 分钟。
+    with urllib.request.urlopen(req, timeout=1800) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -196,7 +219,7 @@ def ensure_serve(binary):
     try:
         subprocess.Popen([binary, "serve"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+                         **_spawn_kwargs(new_group=True))
         import time
         for _ in range(20):
             time.sleep(0.5)
@@ -229,7 +252,7 @@ def main():
         if not binary:
             out({"ok": False, "error": "未找到 sight-browse，请先安装软件并运行 sight-browse init"})
             return
-        r = subprocess.run([binary, "setup"], capture_output=True, text=True)
+        r = subprocess.run([binary, "setup"], capture_output=True, text=True, **_spawn_kwargs())
         out({"ok": r.returncode == 0, "output": r.stdout + r.stderr})
         return
 
@@ -249,6 +272,8 @@ def main():
             a = rest_args[i]
             if a in ("--full", "--full-page"):
                 params["full_page"] = "1"
+            elif a == "--mark":
+                params["mark"] = "1"
             elif a in ("--selector", "--format") and i + 1 < len(rest_args):
                 params[a.lstrip("-")] = rest_args[i + 1]
                 i += 1
@@ -283,6 +308,12 @@ def main():
     tab_cmds = ("tabs", "tabs-read", "tab-open", "tab-select", "tab-close", "tab-group",
                 "download", "upload")
     if cmd in ("navigate", "snapshot", "click", "input") + tab_cmds:
+        # 先校验参数，避免 IndexError 把 JSON 输出变成 Python traceback。
+        required = {"navigate": 2, "click": 2, "input": 3, "tab-open": 2, "tab-select": 2,
+                    "tab-close": 2, "tab-group": 2, "download": 2, "upload": 3}
+        if cmd in required and len(argv) < required[cmd]:
+            out({"ok": False, "error": "参数不足: %s 至少需要 %d 个参数" % (cmd, required[cmd] - 1)})
+            return
         if not ensure_serve(binary):
             out({"ok": False, "error": "无法启动 sight-browse serve（单步交互需要它保持会话）"})
             return

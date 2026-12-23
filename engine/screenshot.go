@@ -31,7 +31,44 @@ type ScreenshotOptions struct {
 	Format   string `json:"format,omitempty"`    // png（默认）或 jpeg
 	Quality  int    `json:"quality,omitempty"`   // jpeg 质量 1-100（仅 jpeg 生效）
 	Path     string `json:"path,omitempty"`      // 可选：同时保存到本地文件
+	Mark     bool   `json:"mark,omitempty"`      // 在截图上叠加元素编号（与快照 ref 一致）
 }
+
+// markOverlayJS 在页面上画出每个 data-sb-ref 元素的编号标签（仅主 frame），
+// 使用文档坐标，因此视口截图与整页截图都对齐。截图后由 removeMarkOverlayJS 移除。
+const markOverlayJS = `() => {
+  const ID = '__sb_mark_overlay';
+  const old = document.getElementById(ID);
+  if (old) old.remove();
+  const root = document.createElement('div');
+  root.id = ID;
+  root.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
+  const sx = window.scrollX, sy = window.scrollY;
+  const seen = new Set();
+  const els = document.querySelectorAll('[data-sb-ref]');
+  for (let i = 0; i < els.length && seen.size < 200; i++) {
+    const el = els[i];
+    const ref = el.getAttribute('data-sb-ref');
+    if (!ref || seen.has(ref)) continue;
+    seen.add(ref);
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const tag = document.createElement('div');
+    tag.textContent = ref;
+    tag.style.cssText = 'position:absolute;left:' + Math.round(r.left + sx) + 'px;top:' + Math.round(r.top + sy) +
+      'px;transform:translateY(-100%);background:#e11d48;color:#fff;font:600 10px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;' +
+      'padding:0 3px;border-radius:3px;white-space:nowrap;box-shadow:0 0 0 1px #fff;';
+    root.appendChild(tag);
+  }
+  document.documentElement.appendChild(root);
+  return seen.size;
+}`
+
+// removeMarkOverlayJS 清除截图用的编号覆盖层。
+const removeMarkOverlayJS = `() => {
+  const o = document.getElementById('__sb_mark_overlay');
+  if (o) o.remove();
+}`
 
 // ScreenshotResult 是截图结果。image_base64 为图片内容，可直接交给多模态模型查看。
 type ScreenshotResult struct {
@@ -50,6 +87,14 @@ func (e *Engine) CaptureScreenshot(sid string, opts ScreenshotOptions) (*Screens
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
 	sess := e.session(sid)
+	// 有独立标签页能力时先切到该会话自己的标签，避免截到别的会话。
+	if sess.page != nil {
+		if std, ok := e.driver.(SessionTabDriver); ok {
+			if p, err := std.ActivateSessionTab(sid); err == nil && p != nil {
+				sess.page = p
+			}
+		}
+	}
 	res, err := e.driver.Screenshot(sess.page, opts)
 	if err != nil {
 		return nil, err
@@ -149,6 +194,12 @@ func (d *PwGoDriver) Screenshot(page *Page, opts ScreenshotOptions) (*Screenshot
 
 	var data []byte
 	var err error
+	// 编号覆盖层：截图前画上，截图后立即移除（失败也不影响截图本身）。
+	if opts.Mark {
+		if _, merr := d.page.Evaluate(markOverlayJS); merr == nil {
+			defer func() { _, _ = d.page.Evaluate(removeMarkOverlayJS) }()
+		}
+	}
 	if sel := strings.TrimSpace(opts.Selector); sel != "" {
 		loc := d.page.Locator(sel)
 		data, err = loc.Screenshot(playwright.LocatorScreenshotOptions{
@@ -187,6 +238,7 @@ func screenshotOptsFromValues(get func(string) string) ScreenshotOptions {
 		Selector: strings.TrimSpace(get("selector")),
 		Format:   strings.TrimSpace(get("format")),
 		Path:     strings.TrimSpace(get("path")),
+		Mark:     parseBoolValue(get("mark")),
 	}
 	if opts.Path == "" {
 		opts.Path = strings.TrimSpace(get("save"))
@@ -245,7 +297,7 @@ func handleScreenshot(w http.ResponseWriter, r *http.Request) {
 	}{OK: true, ScreenshotResult: res})
 }
 
-// cmdScreenshot：sight-browse screenshot [输出路径] [--full] [--selector CSS]
+// cmdScreenshot：sight-browse screenshot [输出路径] [--full] [--mark] [--selector CSS]
 // [--format png|jpeg] [--quality N] [--session ID]
 // 通过本地常驻服务调用内置截图；浏览器没打开时服务会自动拉起窗口再截。
 func cmdScreenshot() {
@@ -265,6 +317,8 @@ func cmdScreenshot() {
 		switch a {
 		case "--full", "-full", "--full-page":
 			opts.FullPage = true
+		case "--mark", "-mark":
+			opts.Mark = true
 		case "--selector", "-selector":
 			opts.Selector = next()
 		case "--format", "-format":
@@ -282,6 +336,12 @@ func cmdScreenshot() {
 				outPath = a
 			}
 		}
+	}
+
+	// 常驻服务未运行时自动拉起（与 agent 版本一致），浏览器窗口会在截图时按需打开。
+	if !agentEnsureServe() {
+		fmt.Fprintln(os.Stderr, "无法启动 sight-browse 常驻服务")
+		os.Exit(1)
 	}
 
 	port, _ := resolvePort()
@@ -330,6 +390,12 @@ func cmdScreenshot() {
 // executeMCPScreenshot 执行 MCP browse_screenshot：返回标准 MCP 内容块
 // （一段文字说明 + 一张图片 image block），让多模态 Agent 直接看到页面。
 func executeMCPScreenshot(args map[string]interface{}) ([]map[string]interface{}, bool) {
+	content, _, isErr, _ := executeMCPScreenshotMeta(args)
+	return content, isErr
+}
+
+// executeMCPScreenshotMeta 与 executeMCPScreenshot 相同，同时返回结构化元数据与错误码。
+func executeMCPScreenshotMeta(args map[string]interface{}) ([]map[string]interface{}, map[string]interface{}, bool, string) {
 	sid := strArg(args, "session_id")
 	if sid == "" {
 		sid = envOr("BF_SESSION", "default")
@@ -340,10 +406,12 @@ func executeMCPScreenshot(args map[string]interface{}) ([]map[string]interface{}
 		Format:   strings.TrimSpace(strArg(args, "format")),
 		Quality:  intArg(args, "quality"),
 		Path:     strings.TrimSpace(strArg(args, "path")),
+		Mark:     boolArg(args, "mark"),
 	}
 	res, err := engine.CaptureScreenshot(sid, opts)
 	if err != nil {
-		return []map[string]interface{}{{"type": "text", "text": "截图失败: " + err.Error()}}, true
+		msg := "截图失败: " + err.Error()
+		return []map[string]interface{}{{"type": "text", "text": msg}}, nil, true, classifyErrorCode(msg)
 	}
 	summary := fmt.Sprintf("已截取页面: %s", res.URL)
 	if res.Title != "" {
@@ -355,10 +423,17 @@ func executeMCPScreenshot(args map[string]interface{}) ([]map[string]interface{}
 	if res.Path != "" {
 		summary += " | 已保存: " + res.Path
 	}
+	meta := map[string]interface{}{
+		"url": res.URL, "title": res.Title, "mime_type": res.MimeType,
+		"width": res.Width, "height": res.Height, "bytes": res.Bytes,
+	}
+	if res.Path != "" {
+		meta["path"] = res.Path
+	}
 	return []map[string]interface{}{
 		{"type": "text", "text": summary},
 		{"type": "image", "data": res.Base64, "mimeType": res.MimeType},
-	}, false
+	}, meta, false, ""
 }
 
 func screenshotQuery(opts ScreenshotOptions, sid string) string {
@@ -374,6 +449,9 @@ func screenshotQuery(opts ScreenshotOptions, sid string) string {
 	}
 	if opts.Quality > 0 {
 		v.Set("quality", strconv.Itoa(opts.Quality))
+	}
+	if opts.Mark {
+		v.Set("mark", "1")
 	}
 	if sid != "" {
 		v.Set("session_id", sid)

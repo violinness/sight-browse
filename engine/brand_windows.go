@@ -78,10 +78,12 @@ func ensureBrandedBrowserWindows() string {
 		return ""
 	}
 	root := filepath.Join(configDir(), "browser")
-	dstDir := filepath.Join(root, "SightBrowse")
+	fp := windowsBrandFingerprint(src)
+	// 目录名带上指纹：Windows 按「路径」缓存图标，路径不变时即使 exe 内容已更新，
+	// 任务栏仍可能显示旧图标。指纹变化 = 新路径 = 强制重新读取图标。
+	dstDir := filepath.Join(root, "SightBrowse-"+fingerprintTag(fp))
 	dstExe := filepath.Join(dstDir, "chrome.exe")
 	marker := filepath.Join(dstDir, ".source")
-	fp := windowsBrandFingerprint(src)
 	if pathExists(dstExe) && fileHasContent(marker, fp) {
 		return dstExe
 	}
@@ -91,6 +93,7 @@ func ensureBrandedBrowserWindows() string {
 	tmp := filepath.Join(root, ".SightBrowse.build")
 	_ = os.RemoveAll(tmp)
 	if err := cloneDirHardlink(filepath.Dir(src), tmp, "chrome.exe"); err != nil {
+		fmt.Fprintln(os.Stderr, "品牌化 Chromium 克隆失败，回退原版浏览器:", err)
 		_ = os.RemoveAll(tmp)
 		return ""
 	}
@@ -108,11 +111,68 @@ func ensureBrandedBrowserWindows() string {
 	}
 	_ = os.RemoveAll(dstDir)
 	if err := os.Rename(tmp, dstDir); err != nil {
+		fmt.Fprintln(os.Stderr, "品牌化 Chromium 目录安装失败，回退原版浏览器:", err)
 		_ = os.RemoveAll(tmp)
 		return ""
 	}
 	_ = os.WriteFile(marker, []byte(fp), 0600)
-	return filepath.Join(dstDir, "chrome.exe")
+	cleanupOldBrandDirs(root, filepath.Base(dstDir))
+	refreshShellIconCache()
+	return dstExe
+}
+
+// cleanupOldBrandDirs 删除旧指纹的品牌目录，避免每次升级/缓存变化都遗留一份克隆。
+// 正在被占用的旧目录删不掉会失败，忽略即可（下次启动再清理）。
+func cleanupOldBrandDirs(root, keep string) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || name == keep {
+			continue
+		}
+		if name == "SightBrowse" || strings.HasPrefix(name, "SightBrowse-") {
+			_ = os.RemoveAll(filepath.Join(root, name))
+		}
+	}
+}
+
+// fingerprintTag 取指纹末尾的短哈希，用于目录名。
+func fingerprintTag(fp string) string {
+	parts := strings.Split(fp, "|")
+	tag := parts[len(parts)-1]
+	if len(tag) > 12 {
+		tag = tag[:12]
+	}
+	return tag
+}
+
+// windowsIconStatus 报告 Windows 上浏览器图标是否已品牌化，供 `sight-browse status` 诊断。
+func windowsIconStatus() string {
+	if activeBrowserEngine() == "msedge" {
+		return "default（Microsoft Edge 内核，使用系统 Edge 图标）"
+	}
+	src := windowsChromiumExe()
+	if src == "" {
+		return "default（浏览器运行时未安装，先运行 sight-browse init）"
+	}
+	fp := windowsBrandFingerprint(src)
+	dstExe := filepath.Join(configDir(), "browser", "SightBrowse-"+fingerprintTag(fp), "chrome.exe")
+	marker := filepath.Join(filepath.Dir(dstExe), ".source")
+	if pathExists(dstExe) && fileHasContent(marker, fp) {
+		return "custom (Sight Browse): " + dstExe
+	}
+	return "default（Chromium 图标；下次启动浏览器时自动品牌化）"
+}
+
+var procSHChangeNotify = syscall.NewLazyDLL("shell32.dll").NewProc("SHChangeNotify")
+
+// refreshShellIconCache 通知资源管理器图标关联已变化，避免任务栏继续显示缓存里的旧图标。
+func refreshShellIconCache() {
+	const shcneAssocChanged = 0x08000000
+	procSHChangeNotify.Call(shcneAssocChanged, 0, 0, 0)
 }
 
 // cloneDirHardlink 把 srcDir 克隆到 dstDir：同一磁盘优先硬链接（不占额外空间），

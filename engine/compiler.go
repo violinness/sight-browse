@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // GoalRequest 是 agent/用户提交的"一句话目标"。
@@ -37,6 +38,7 @@ type CompiledGoal struct {
 	CompileTokens int    `json:"compile_tokens"`      // 编译消耗的 token（rule/playbook=0）
 	Explanation   string `json:"explanation"`         // 人类可读拆解说明
 	Task          Task   `json:"task"`                // 编译出的可执行任务
+	UsedAt        string `json:"used_at,omitempty"`   // 最近命中时间，仅用于记忆淘汰
 }
 
 // Compiler 持有 playbook（操作记忆）。
@@ -46,12 +48,13 @@ type Compiler struct {
 	bookPath string
 }
 
+// maxPlaybookEntries 限制操作记忆的条目数，避免长期运行后 playbooks.json 无限增长。
+const maxPlaybookEntries = 500
+
 func NewCompiler() *Compiler {
 	c := &Compiler{book: map[string]CompiledGoal{}}
-	if home, err := os.UserHomeDir(); err == nil {
-		c.bookPath = filepath.Join(home, ".sight-browse", "playbooks.json")
-		c.load()
-	}
+	c.bookPath = filepath.Join(configDir(), "playbooks.json")
+	c.load()
 	return c
 }
 
@@ -114,6 +117,14 @@ func (c *Compiler) save() {
 	for _, e := range c.book {
 		entries = append(entries, e)
 	}
+	// 超出上限时按最近使用时间淘汰最旧的条目，防止长期运行后无限增长。
+	if len(entries) > maxPlaybookEntries {
+		sort.Slice(entries, func(i, j int) bool { return entries[i].UsedAt > entries[j].UsedAt })
+		for _, drop := range entries[maxPlaybookEntries:] {
+			delete(c.book, playbookKey(drop.Goal, drop.StartURL))
+		}
+		entries = entries[:maxPlaybookEntries]
+	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Goal < entries[j].Goal })
 	b, _ := json.MarshalIndent(entries, "", "  ")
 	os.WriteFile(c.bookPath, b, 0600)
@@ -148,13 +159,55 @@ var (
 	extractTriggers = []string{"价格", "多少钱", "列出", "报告", "提取", "有哪些", "读取", "总结", "摘要", "price", "list", "what are", "read", "summarize"}
 )
 
+// 预编译正则：编译一个 goal 会多次用到它们，每次 MustCompile 是纯浪费。
+var (
+	goalURLRe   = regexp.MustCompile(`https?://[^\s，,。]+`)
+	loginUserRe = regexp.MustCompile(`(?i)(?:用户名|账号|user|username)[^\pL\pN]*([^\s，,。]+)`)
+	loginPassRe = regexp.MustCompile(`(?i)(?:密码|password|pwd)[^\pL\pN]*([^\s，,。]+)`)
+	clickGoalRe = regexp.MustCompile(`(?i)(?:点击|点一下|点开|单击|click(?:\s+on)?|press)\s*[「"'《]?([^，,。；;！!？?\n]+)`)
+
+	inputGoalPatterns = []struct {
+		re       *regexp.Regexp
+		swapPair bool // 第一个捕获组是值、第二个是目标
+	}{
+		{regexp.MustCompile(`(?i)(?:在|向)\s*[「"'《]?([^，,。；;\n]{1,40}?)[」"'》]?\s*(?:中|里|内)?\s*(?:输入|填写|填入|键入)\s*[「"'《]?([^，,。；;\n]+)`), false},
+		{regexp.MustCompile(`(?i)(?:输入|填写|填入|键入)\s*[「"'《]?([^，,。；;\n]+?)[」"'》]?\s*(?:到|进|至|into)\s*[「"'《]?([^，,。；;\n]+)`), true},
+		{regexp.MustCompile(`(?i)(?:input|type|enter)\s+["']?([^"'\n]+?)["']?\s+(?:into|in|to)\s+["']?([^"'\n]+)`), true},
+	}
+
+	// foldReCache 缓存大小写不敏感查找使用的正则（按子串复用）。
+	foldReCache sync.Map // string -> *regexp.Regexp
+)
+
+// indexFold 在原始字符串中按大小写不敏感查找子串，返回原始串中的起止索引。
+// 不能拿 strings.ToLower 结果的索引去切原串：个别 Unicode 字符（如土耳其语 İ）
+// 转小写后字节长度会变化，索引错位会导致切错甚至越界 panic。
+func indexFold(s, sub string) (int, int) {
+	if sub == "" {
+		return 0, 0
+	}
+	re, ok := foldReCache.Load(sub)
+	if !ok {
+		compiled := regexp.MustCompile("(?i)" + regexp.QuoteMeta(sub))
+		foldReCache.Store(sub, compiled)
+		re = compiled
+	}
+	if loc := re.(*regexp.Regexp).FindStringIndex(s); loc != nil {
+		return loc[0], loc[1]
+	}
+	return -1, -1
+}
+
+// containsAny 返回在 s 中最先出现的触发词（而不是列表里排第一的词），
+// 这样"登录"与"搜索"的先后判断才与文本实际顺序一致。
 func containsAny(lower string, words []string) (string, bool) {
+	best, bestIdx := "", -1
 	for _, w := range words {
-		if strings.Contains(lower, w) {
-			return w, true
+		if i := strings.Index(lower, w); i >= 0 && (bestIdx < 0 || i < bestIdx) {
+			best, bestIdx = w, i
 		}
 	}
-	return "", false
+	return best, bestIdx >= 0
 }
 
 // detectIntent 识别意图并抽取参数。
@@ -163,7 +216,7 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 	params = map[string]string{}
 
 	// URL
-	if m := regexp.MustCompile(`https?://[^\s，,。]+`).FindString(goal); m != "" {
+	if m := goalURLRe.FindString(goal); m != "" {
 		params["url"] = m
 	}
 
@@ -171,11 +224,11 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 	// 例："点击登录按钮"动作词在最前 → 点击；"登录，用户名..."没有动作词 → 登录。
 	loginIdx := -1
 	if trig, ok := containsAny(lower, loginTriggers); ok {
-		loginIdx = strings.Index(lower, trig)
+		loginIdx, _ = indexFold(goal, trig)
 	}
-	searchIdx, searchTrig := -1, ""
+	searchIdx, searchEnd := -1, -1
 	if trig, ok := containsAny(lower, searchTriggers); ok {
-		searchIdx, searchTrig = strings.Index(lower, trig), trig
+		searchIdx, searchEnd = indexFold(goal, trig)
 	}
 	actionFirst := func(pos int) bool {
 		if loginIdx >= 0 && pos > loginIdx {
@@ -201,10 +254,10 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 	// 若搜索触发词出现在登录之前（如"搜索 MacBook 并点击登录"），仍按搜索处理。
 	if loginIdx >= 0 && (searchIdx < 0 || loginIdx < searchIdx) {
 		intent = "login"
-		if m := regexp.MustCompile(`(?i)(?:用户名|账号|user|username)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(goal); len(m) > 1 {
+		if m := loginUserRe.FindStringSubmatch(goal); len(m) > 1 {
 			params["user"] = m[1]
 		}
-		if m := regexp.MustCompile(`(?i)(?:密码|password|pwd)[^\pL\pN]*([^\s，,。]+)`).FindStringSubmatch(goal); len(m) > 1 {
+		if m := loginPassRe.FindStringSubmatch(goal); len(m) > 1 {
 			params["pass"] = m[1]
 		}
 		return
@@ -212,8 +265,8 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 
 	// 搜索词：在搜索触发词之后，截到下一个意图词或标点前
 	keyword := ""
-	if searchIdx >= 0 {
-		rest := goal[searchIdx+len(searchTrig):]
+	if searchIdx >= 0 && searchEnd >= 0 {
+		rest := goal[searchEnd:]
 		// 截到"并/然后/查看价格/的"等
 		cut := len(rest)
 		for _, stop := range []string{"并", "然后", "查看", "看看", "价格", "的", "，", ",", "。", "；", ";", " and ", " then "} {
@@ -252,8 +305,7 @@ func detectIntent(goal string) (intent string, params map[string]string) {
 
 // parseClickGoal 解析"点击 X / 点开 X / click X"里的目标文本，并返回动作词位置。
 func parseClickGoal(goal string) (string, int, bool) {
-	re := regexp.MustCompile(`(?i)(?:点击|点一下|点开|单击|click(?:\s+on)?|press)\s*[「"'《]?([^，,。；;！!？?\n]+)`)
-	loc := re.FindStringSubmatchIndex(goal)
+	loc := clickGoalRe.FindStringSubmatchIndex(goal)
 	if len(loc) < 4 {
 		return "", 0, false
 	}
@@ -267,15 +319,7 @@ func parseClickGoal(goal string) (string, int, bool) {
 
 // parseInputGoal 解析"在 Y 输入 X / 输入 X 到 Y / type X into Y"，并返回匹配位置。
 func parseInputGoal(goal string) (target, value string, pos int, ok bool) {
-	patterns := []struct {
-		re       *regexp.Regexp
-		swapPair bool // 第一个捕获组是值、第二个是目标
-	}{
-		{regexp.MustCompile(`(?i)(?:在|向)\s*[「"'《]?([^，,。；;\n]{1,40}?)[」"'》]?\s*(?:中|里|内)?\s*(?:输入|填写|填入|键入)\s*[「"'《]?([^，,。；;\n]+)`), false},
-		{regexp.MustCompile(`(?i)(?:输入|填写|填入|键入)\s*[「"'《]?([^，,。；;\n]+?)[」"'》]?\s*(?:到|进|至|into)\s*[「"'《]?([^，,。；;\n]+)`), true},
-		{regexp.MustCompile(`(?i)(?:input|type|enter)\s+["']?([^"'\n]+?)["']?\s+(?:into|in|to)\s+["']?([^"'\n]+)`), true},
-	}
-	for _, p := range patterns {
+	for _, p := range inputGoalPatterns {
 		loc := p.re.FindStringSubmatchIndex(goal)
 		if len(loc) < 6 {
 			continue
@@ -327,8 +371,9 @@ func (c *Compiler) Compile(req GoalRequest) CompiledGoal {
 	key := playbookKey(req.Goal, startURL)
 
 	c.mu.Lock()
-	if hit, ok := c.book[key]; ok {
-		c.mu.Unlock()
+	hit, hitOK := c.book[key]
+	c.mu.Unlock()
+	if hitOK {
 		// 防御：任何带凭据占位符的记忆都不可用，直接回退规则编译
 		hasPlaceholder := false
 		for _, s := range hit.Task.Steps {
@@ -338,15 +383,16 @@ func (c *Compiler) Compile(req GoalRequest) CompiledGoal {
 			}
 		}
 		if !hasPlaceholder {
-			out := hit
-			out.Source = "playbook"
-			out.CompileTokens = 0
-			out.Task.SessionID = req.SessionID
-			out.Explanation = "♻️ 命中操作记忆，直接复用已验证的步骤（零编译 token）"
-			return out
+			hit.Source = "playbook"
+			hit.CompileTokens = 0
+			hit.Task.SessionID = req.SessionID
+			hit.Explanation = "♻️ 命中操作记忆，直接复用已验证的步骤（零编译 token）"
+			hit.UsedAt = time.Now().Format(time.RFC3339)
+			c.mu.Lock()
+			c.book[key] = hit // 记录最近使用时间，供上限淘汰；不立即落盘
+			c.mu.Unlock()
+			return hit
 		}
-	} else {
-		c.mu.Unlock()
 	}
 
 	cg := c.compileByRule(req, intent, params)
