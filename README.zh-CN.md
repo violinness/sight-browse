@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.10">★ 公开版本 v1.4.10 · 2026.12.23 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.11">★ 公开版本 v1.4.11 · 2026.12.23 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
@@ -41,20 +41,20 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.10
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.11
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.4.10-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.10-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
-| **一份 Skill** | `dist/sight-browse-1.4.10-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
+| **安装包**（选一个） | `dist/sight-browse-1.4.11-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.11-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
+| **一份 Skill** | `dist/sight-browse-1.4.11-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
 
 1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。全平台默认使用品牌化 Chromium（窗口/Dock/任务栏显示 Sight Browse 项目图标，启动页为 Bing，国内外均可访问）。缺少浏览器运行时会在首次启动自动下载（官方源失败自动切镜像），也可用 `BF_BROWSER=edge` / `BF_BROWSER=chromium` 强制指定。
-2. 把 `sight-browse-1.4.10-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
+2. 把 `sight-browse-1.4.11-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
 3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整浏览器窗口（带项目图标的 Sight Browse 窗口，启动页 Bing）：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
 > 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。

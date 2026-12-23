@@ -123,6 +123,19 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		logInfo("任务结束 id=%s 用时=%s", task.ID, time.Since(start).Round(time.Millisecond))
 	}()
 
+	// 已有其它会话绑定标签时，新会话直接 click/input 会凭空新建一个 about:blank 标签；
+	// 这里直接拒绝并提示先 navigate，避免窗口里多出空白页。
+	if len(task.Steps) > 0 && taskNeedsPageTab(task.Steps) {
+		if probe, ok := driver.(interface{ SessionTabStatus(string) (bool, bool) }); ok {
+			if bound, hasAny := probe.SessionTabStatus(sid); !bound && hasAny && !taskStartsPage(task.Steps) {
+				return TaskResult{
+					TaskID: task.ID, Name: task.Name, Success: false,
+					Error: fmt.Sprintf("会话 %s 尚未绑定页面，请先 navigate 建立页面上下文（不会新建 about:blank 标签）", sid),
+					Trust: &TrustReport{Status: "session_isolation", Message: "拒绝在未绑定页面的新会话上直接操作"},
+				}
+			}
+		}
+	}
 	// 支持独立标签页的驱动：每个会话绑定自己的标签页，切会话只切标签，
 	// 不重新导航，也不会打断其它会话的页面。
 	if taskWantsBinding(task.Steps) {

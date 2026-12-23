@@ -214,3 +214,49 @@ render();
 		}
 	}
 }
+
+// TestRealBrowserWideTableAndNewSessionGuard 回归：
+// - 宽表格横向滚动区域里的操作按钮（在视口右侧外）不能被当作离屏抽屉过滤，必须出现在快照里；
+// - 已有会话绑定标签时，新会话直接 click 不应凭空创建 about:blank 标签，而是提示先 navigate。
+func TestRealBrowserWideTableAndNewSessionGuard(t *testing.T) {
+	requireE2E(t)
+	t.Setenv("BF_CONFIG_DIR", t.TempDir())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><title>宽表</title></head><body style="margin:0">
+<div style="width:3000px;white-space:nowrap">
+  <span style="display:inline-block;width:2600px">很宽的表格内容</span>
+  <button>删除</button>
+</div></body></html>`)
+	}))
+	defer srv.Close()
+	oldTrust := globalTrust
+	globalTrust = &TrustStore{config: defaultTrustConfig(), client: &http.Client{Timeout: 3 * time.Second}}
+	defer func() { globalTrust = oldTrust }()
+
+	d := &PwGoDriver{}
+	defer d.Close()
+	if err := d.EnsureStarted(); err != nil {
+		t.Skipf("无法启动浏览器: %v", err)
+	}
+	eng := NewEngine(d)
+	res := eng.Execute(Task{Name: "nav", SessionID: "wide",
+		Steps: []Step{{Action: "navigate", URL: srv.URL + "/wide"}}, Options: DefaultOptions()})
+	if !res.Success {
+		t.Fatalf("navigate 失败: %s", res.Error)
+	}
+	if !strings.Contains(res.Final.CompactJSON, "删除") {
+		t.Fatalf("宽表右侧按钮应出现在快照中: %s", res.Final.CompactJSON)
+	}
+
+	before, _ := d.Tabs()
+	other := eng.Execute(Task{Name: "other", SessionID: "other",
+		Steps: []Step{{Action: "click", Target: "删除"}}, Options: DefaultOptions()})
+	if other.Success || other.Trust == nil || other.Trust.Status != "session_isolation" {
+		t.Fatalf("新会话直接 click 应被拒绝: success=%v trust=%+v err=%s", other.Success, other.Trust, other.Error)
+	}
+	after, _ := d.Tabs()
+	if len(after) != len(before) {
+		t.Fatalf("新会话直接 click 不应新建 about:blank 标签: before=%d after=%d %+v", len(before), len(after), after)
+	}
+}

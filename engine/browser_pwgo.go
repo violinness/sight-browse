@@ -194,6 +194,23 @@ func (d *PwGoDriver) tabIDLocked(p playwright.Page) string {
 	return id
 }
 
+// SessionTabStatus 返回该会话是否已绑定标签，以及是否已有会话绑定了标签。
+func (d *PwGoDriver) SessionTabStatus(key string) (bound bool, hasAny bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for k, p := range d.sessionTabs {
+		if p == nil || p.IsClosed() {
+			delete(d.sessionTabs, k)
+			continue
+		}
+		hasAny = true
+		if k == key {
+			bound = true
+		}
+	}
+	return bound, hasAny
+}
+
 // ActivateSessionTab 激活（必要时创建）某会话专属标签页，返回该标签页的页面模型。
 // 第一个会话复用当前活动标签，保持单 Agent 时的原有体验（不会多开标签）。
 func (d *PwGoDriver) ActivateSessionTab(key string) (*Page, error) {

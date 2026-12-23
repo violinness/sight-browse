@@ -19,19 +19,19 @@
 
 ## 零、安装包 + 一份 Skill（推荐交付方式）
 
-> **下载地址（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.10
+> **下载地址（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.11
 > GitHub Release 附件可直接下载，无需 GitHub 账号；用 `SHA256SUMS.txt` 校验完整性。
 
 面向最终用户只需交付两份文件：
 
 | 文件 | 说明 |
 |---|---|
-| `dist/sight-browse-1.4.10-mac.pkg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；`.pkg` 自动装到 `/Applications` 并写 `/usr/local/bin`；Windows 原生向导） |
-| `dist/sight-browse-1.4.10-skill.zip` | 独立 Skill 包，解压后交给你的 Agent |
-| `dist/sight-browse-1.4.10-linux` | Linux 裸二进制（无 Linux 安装器，直接 `chmod +x` 后运行 `install`） |
+| `dist/sight-browse-1.4.11-mac.pkg` / `-setup.exe` | 桌面安装包（macOS 通用版支持 Apple 芯片与 Intel；`.pkg` 自动装到 `/Applications` 并写 `/usr/local/bin`；Windows 原生向导） |
+| `dist/sight-browse-1.4.11-skill.zip` | 独立 Skill 包，解压后交给你的 Agent |
+| `dist/sight-browse-1.4.11-linux` | Linux 裸二进制（无 Linux 安装器，直接 `chmod +x` 后运行 `install`） |
 
 1. **安装软件**：双击安装包。会自动把程序装到用户目录、加入 PATH、创建桌面快捷方式、注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），并在首次启动时下载 Chromium 运行时（约 300MB，需联网）。
-2. **把 Skill 给 Agent**：解压 `sight-browse-1.4.10-skill.zip` 导入 Agent。无需手工写 MCP JSON。
+2. **把 Skill 给 Agent**：解压 `sight-browse-1.4.11-skill.zip` 导入 Agent。无需手工写 MCP JSON。
 3. **手动打开**：双击桌面「Sight Browse」，出现完整 Chromium 浏览器窗口——可像普通浏览器一样自己输入网址、开标签页、浏览网页；Agent 调用时在同一个可见窗口里操作，全程可见。
 4. **重启 Agent / MCP 客户端**，即可直接调用本机浏览器。
 
@@ -46,13 +46,13 @@
 
 | 平台 | 文件 |
 |---|---|
-| Mac（Apple 芯片 / Intel） | 用 `sight-browse-1.4.10-mac.pkg`（自动装到 `/Applications` 并写 `/usr/local/bin`） |
-| Windows | 用 `sight-browse-1.4.10-setup.exe` 安装器 |
-| Linux | `sight-browse-1.4.10-linux` |
+| Mac（Apple 芯片 / Intel） | 用 `sight-browse-1.4.11-mac.pkg`（自动装到 `/Applications` 并写 `/usr/local/bin`） |
+| Windows | 用 `sight-browse-1.4.11-setup.exe` 安装器 |
+| Linux | `sight-browse-1.4.11-linux` |
 
 Linux 把它放到一个目录，例如 `~/sight-browse/`，改名并加执行权限：
 ```bash
-mv sight-browse-1.4.10-linux sight-browse && chmod +x sight-browse
+mv sight-browse-1.4.11-linux sight-browse && chmod +x sight-browse
 ```
 
 ### 2. 首次初始化（只需一次）
@@ -289,7 +289,7 @@ cd engine
 go build -o sight-browse .
 
 # 交叉编译（发布产物）
-GOOS=linux GOARCH=amd64 go build -o ../dist/sight-browse-1.4.10-linux .
+GOOS=linux GOARCH=amd64 go build -o ../dist/sight-browse-1.4.11-linux .
 # macOS 用 packaging/build.sh 构建通用 .app/.pkg；Windows 用 packaging/windows/build.sh 构建 setup.exe
 ```
 

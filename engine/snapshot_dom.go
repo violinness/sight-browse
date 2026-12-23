@@ -102,8 +102,19 @@ const snapshotJS = `(prefix) => {
     } catch (e) {}
     const vw = window.innerWidth || document.documentElement.clientWidth || 0;
     const vh = window.innerHeight || document.documentElement.clientHeight || 0;
-    // 横向完全在视口外：translateX(±100%) 的左右抽屉、left:-9999px 的隐藏控件。
-    if (vw > 0 && (r.right <= 0 || r.left >= vw)) return false;
+    // 横向完全在视口外：只跳过平移/定位于窗口外的抽屉与离屏控件（transform/position fixed/absolute
+    // 或 left:-9999px）；普通宽表格横向滚动的内容（如右侧操作列）仍然保留，否则按钮会从快照里消失。
+    if (vw > 0 && (r.right <= 0 || r.left >= vw)) {
+      let shifted = false;
+      for (let n = el; n && n.nodeType === 1; n = composedParent(n)) {
+        const cs = getComputedStyle(n);
+        if (cs.position === 'fixed' || cs.position === 'absolute' || (cs.transform && cs.transform !== 'none')) {
+          shifted = true;
+          break;
+        }
+      }
+      if (shifted || r.left < -1000) return false;
+    }
     // fixed 抽屉/弹层完全在视口上下之外：translateY(±100%) 的顶部/底部抽屉。
     let fixed = false;
     for (let n = el; n && n.nodeType === 1; n = composedParent(n)) {

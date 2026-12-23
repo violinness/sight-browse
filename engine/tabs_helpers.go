@@ -20,6 +20,22 @@ func taskNeedsPageTab(steps []Step) bool {
 	return false
 }
 
+// taskStartsPage 判断任务开头是否能建立/切换到页面（新建会话可直接执行），
+// 否则新会话上的 click/input 会先新建一个 about:blank 标签再失败。
+func taskStartsPage(steps []Step) bool {
+	for _, s := range steps {
+		switch s.Action {
+		case "tabs", "tabs_read", "tab_group":
+			continue
+		case "navigate", "tab_open", "tab_select", "tab_close":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // taskWantsBinding 判断任务是否应把当前会话设为活跃绑定（列表/读取/分组不改变绑定）。
 func taskWantsBinding(steps []Step) bool {
 	for _, s := range steps {
