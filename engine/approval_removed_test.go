@@ -36,12 +36,16 @@ func TestSensitiveClickNoLongerBlocked(t *testing.T) {
 	}
 }
 
-// 审批页静态资源已删除：/approval.html 不应再被服务。
-func TestApprovalPageNoLongerServed(t *testing.T) {
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/approval.html", nil)
-	handleStatic(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("approval.html 应返回 404, got %d", rec.Code)
+// 授权/审批页已整体删除：不再服务 approval.html 与 consent.html。
+func TestPromptPagesNoLongerServed(t *testing.T) {
+	mux := http.NewServeMux()
+	h := withAuth(mux, "secret-token")
+	for _, page := range []string{"/approval.html", "/consent.html"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, page, nil)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s 应返回 404, got %d", page, rec.Code)
+		}
 	}
 }

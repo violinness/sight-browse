@@ -38,13 +38,12 @@ if [[ "$(uname)" == "Darwin" ]]; then
   echo "== 3/5 构建 macOS 通用二进制、.app、.pkg =="
   lipo -create -output "$TMP/sight-browse-universal" "$TMP/sight-browse-mac-arm64" "$TMP/sight-browse-mac-intel"
   APP="$TMP/Sight Browse.app"
-  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
   cp "$PKG/Info.plist" "$APP/Contents/"
   cp "$TMP/sight-browse-universal" "$APP/Contents/MacOS/sight-browse"
   cp "$PKG/launcher.sh" "$APP/Contents/MacOS/launcher"
   chmod 755 "$APP/Contents/MacOS/launcher" "$APP/Contents/MacOS/sight-browse"
   cp "$PKG/AppIcon.icns" "$APP/Contents/Resources/"
-  cp "$ROOT/web/"* "$APP/Contents/Resources/web/"
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
   PAYLOAD="$TMP/pkgroot"

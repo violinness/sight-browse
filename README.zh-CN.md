@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.13">★ 公开版本 v1.4.13 · 2026.12.23 · macOS / Windows / Linux 免登录下载</a>
+  <a href="https://github.com/violinness/sight-browse/releases/tag/v1.4.14">★ 公开版本 v1.4.14 · 2026.12.24 · macOS / Windows / Linux 免登录下载</a>
 </p>
 
 # sight-browse · 给 AI Agent 用的浏览器执行引擎
@@ -41,20 +41,20 @@
 
 ## 一、快速开始：一个安装包 + 一份 Skill
 
-> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.13
+> **直接下载（公开、免登录）**：https://github.com/violinness/sight-browse/releases/tag/v1.4.14
 > 安装包、Skill 包与裸二进制都在 GitHub Releases 里，附 `SHA256SUMS.txt` 可校验。
 
 给用户的交付物只有两份，安装后即可无痛使用：
 
 | 交付物 | 文件 | 用途 |
 |---|---|---|
-| **安装包**（选一个） | `dist/sight-browse-1.4.13-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.13-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
-| **一份 Skill** | `dist/sight-browse-1.4.13-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
+| **安装包**（选一个） | `dist/sight-browse-1.4.14-mac.pkg`（macOS，自动装到 `/Applications` 并写 `/usr/local/bin`）或 `dist/sight-browse-1.4.14-setup.exe`（Windows） | 双击安装软件本体，自动完成 CLI、MCP 注册；全平台默认使用品牌化 Chromium（项目图标 + Bing 启动页） |
+| **一份 Skill** | `dist/sight-browse-1.4.14-skill.zip` | 解压后交给你的 Agent，Agent 即可调用本机浏览器 |
 
 **使用流程：**
 
 1. 双击安装包安装（macOS 运行 `.pkg` 自动装到「应用程序」并写 `/usr/local/bin`；Windows 运行 `.exe`）。全平台默认使用品牌化 Chromium（窗口/Dock/任务栏显示 Sight Browse 项目图标，启动页为 Bing，国内外均可访问）。缺少浏览器运行时会在首次启动自动下载（官方源失败自动切镜像），也可用 `BF_BROWSER=edge` / `BF_BROWSER=chromium` 强制指定。
-2. 把 `sight-browse-1.4.13-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
+2. 把 `sight-browse-1.4.14-skill.zip` 交给 Agent（放到它的 skills 目录或直接导入）。软件安装时已自动注册 MCP（WorkBuddy / Claude / Cursor / Windsurf），重启 Agent 即可调用。
 3. 双击桌面「**Sight Browse**」图标，会像普通浏览器一样打开完整浏览器窗口（带项目图标的 Sight Browse 窗口，启动页 Bing）：可自己输入网址、开标签页、手动浏览；Agent 执行任务时也在**同一个可见窗口**里操作，全程看得见。
 
 > 未签名的 ad-hoc 应用：macOS 若提示「无法验证开发者」，右键点击应用 → 打开即可。
@@ -99,7 +99,7 @@ Agent 会看到 15 个工具（MCP 协议 2025-06-18+ 客户端还会收到 `str
 | `browse_run_task` | 手写多步骤任务（goal 不适用时） |
 | `browse_navigate` / `browse_snapshot` / `browse_click` / `browse_input` | 单步交互，配合 `session_id` 保持页面状态 |
 | `browse_login_status` | 查询当前登录态 profile |
-| `browse_trust_status` | 只读查询逐站授权与合规策略 |
+| `browse_trust_status` | 只读查询域名策略与合规配置 |
 | `browse_tabs` / `browse_tabs_read` | 标签页管理与一次跨页读取汇总（对标 `@chrome`） |
 | `browse_file` | 文件下载 / 上传 |
 | `browse_network` | 读取捕获的 XHR/fetch/document 响应（URL、状态码、JSON/文本正文），直接拿到 API 数据 |
@@ -162,7 +162,7 @@ curl -X POST http://127.0.0.1:18764/api/goal \
 | 增量更新 | 页面结构无变化时不重复返回整棵树 |
 | 失败恢复 | 自动重试 + 换定位策略 + 断点式返回错误 |
 | 登录态复用 | `sight-browse login <url> <profile>` 手动登录一次，之后 `BF_PROFILE=<profile>` 自动带登录态 |
-| 信任与合规 | 诚实 UA、逐站授权、robots.txt 预检、动作限速、风控挑战即停 |
+| 信任与合规 | 诚实 UA、域名默认放行（仅显式 deny 拦截）、robots.txt 预检、动作限速、风控挑战即停 |
 | 多标签页 | 列表/新建/切换/关闭/逻辑分组，一次跨页读取汇总（对标 `@chrome`） |
 | 文件传输 | 点击触发下载到本地，或把本地文件上传到页面输入框 |
 
@@ -181,9 +181,9 @@ sight-browse doctor            一键自检：运行时/端口/令牌/信任配�
 sight-browse logs [行数]       查看统一日志（~/.sight-browse/logs/engine.log）
 sight-browse setup             自动配置 MCP 客户端
 sight-browse login <url> [p]   有头登录并保存登录态
-sight-browse allow <域名>...    逐站授权（未授权域名默认拒绝）
+sight-browse allow <域名>...    显式记录授权（域名默认全部放行）
 sight-browse deny <域名>...     明确拒绝某域名
-sight-browse unallow <域名>...  撤销授权/拒绝
+sight-browse unallow <域名>...  撤销授权/拒绝黑名单
 sight-browse trust             查看信任与合规策略
 sight-browse goal "<目标>"      一句话目标，自动翻译执行
 sight-browse serve             REST API（默认 18764）
@@ -196,7 +196,7 @@ sight-browse mcp               MCP server（stdio）
 sight-browse version           显示版本
 ```
 
-**不内置面板与演示站** —— 默认窗口启动页为 Bing（国内外均可访问，不是自写页面），可用 `sight-browse start <url>` 自定义。窗口内只保留未授权域名的授权页。
+**不内置面板与演示站** —— 默认窗口启动页为 Bing（国内外均可访问，不是自写页面），可用 `sight-browse start <url>` 自定义。不内置授权页或审批页。
 
 **默认安全**。REST 只监听 `127.0.0.1`，每个 `/api` 请求都需随机本地令牌，禁用跨源通配符 CORS；任意 JS 执行默认关闭，需显式开启。导航在请求层前置校验（覆盖重定向、链接点击、新标签），而非只查起始 URL。所有响应都会脱敏凭据且绝不落盘。
 
@@ -214,29 +214,28 @@ sight-browse/
 │   ├── compiler.go             目标→步骤编译器 + playbook 操作记忆
 │   ├── executor.go             批量调度、语义定位、增量更新、失败恢复
 │   ├── browser_pwgo.go         Playwright Go 浏览器驱动
-│   ├── trust.go                逐站授权 / robots / 限速 / 风控即停
+│   ├── trust.go                域名策略 / robots / 限速 / 风控即停
 │   ├── install.go              安装配置 + 内嵌 Skill 导出
 │   ├── mcp.go / main.go        MCP server / CLI / REST
 │   └── runtime.go              init / update / status 运行时管理
 ├── packaging/                  三端原生安装包打包脚本与图标
 ├── skill/sight-browse/         通用 Agent Skill（SKILL.md + 桥接脚本）
 ├── dist/                       安装包 + 独立 Skill 包 + 四平台二进制
-├── web/                        域名授权页资源（serve 模式）
 ├── LICENSE / CONTRIBUTING.md  许可与使用规则
 └── DISTRIBUTION.md             面向使用者的完整文档
 ```
 
 ## 七、信任与合规（与 GPT 浏览器 Agent 对齐）
 
-GPT 的浏览器 Agent 并不是「让反爬检测不到」，而是**身份可识别 + 用户逐站授权 + 守规矩**，让站点愿意放行授权 Agent。sight-browse 采用同一条合规路径：
+GPT 的浏览器 Agent 并不是「让反爬检测不到」，而是**身份可识别 + 守规矩**。sight-browse 保留同样的合规基线（诚实 UA、robots、限速、风控即停），域名默认全部放行、不弹授权页：
 
 | GPT 的做法 | sight-browse 对应实现 |
 |---|---|
-| `ChatGPT-User` / 逐站授权弹窗 | 真实 Chromium UA + `SightBrowse/1.2 (+authorized-agent)` 标识；`sight-browse allow <域名>` 由用户本人逐站授权 |
+| `ChatGPT-User` / 用户可控 | 真实 Chromium UA + `SightBrowse/1.2 (+authorized-agent)` 标识；域名默认放行，`sight-browse deny <域名>` 显式拉黑，无授权弹窗 |
 | 遵守 `robots.txt`、限速 | 访问前预检 `robots.txt`（专属组优先于 `*`），默认动作最小间隔 600ms、单任务步数上限、单站串行 |
 | 人在环路、不硬闯 | 命中验证码 / 403 / 429 / 挑战页立即暂停，保持可见窗口交还用户人工处理 |
 
-**默认拒绝未授权第三方域名**，授权记录保存在 `~/.sight-browse/trust.json`（权限 0600）。`localhost` / `127.0.0.1` 与本地演示域名默认允许，自有系统可直接用；对公开站点需你确认有权操作后授权。Agent 需要新域名时，窗口内会弹出授权页（仅本次允许 / 始终允许 / 拒绝），也可以在终端执行 `sight-browse allow <域名>`。Agent 侧只提供只读的 `browse_trust_status`，不能自行授权。
+**默认放行全部域名，不再弹出授权页**；策略文件为 `~/.sight-browse/trust.json`（权限 0600），只在你主动运行 `sight-browse deny <域名>` 时拦截该域名。仍保留 `robots.txt` 预检、600ms 动作限速与风控挑战即停；Agent 侧只提供只读的 `browse_trust_status`。
 
 边界说明：Web Bot Auth 的加密验签依赖 OpenAI 与 CDN 的合作与公钥体系，个人开源项目不具备该条件；因此部分严格封禁第三方 Agent 的站点仍会拦截，这与 GPT 遇到的是同一类限制。项目**不提供反检测、指纹伪造、代理轮换或验证码绕过**，详见 [LICENSE](./LICENSE)。
 

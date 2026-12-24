@@ -15,7 +15,7 @@ import (
 )
 
 // 与 GPT 浏览器 Agent 对齐的信任与合规层。
-// 核心原则：身份透明、逐站授权、尊重 robots.txt、节奏克制、遇风控即停。
+// 核心原则：身份透明、域名默认放行（仅显式 deny 拦截）、尊重 robots.txt、节奏克制、遇风控即停。
 // 不提供任何反检测、指纹伪造或验证码绕过能力。
 
 const (
@@ -90,7 +90,7 @@ func defaultTrustConfig() TrustConfig {
 	}
 }
 
-// LoadTrust 读取用户授权配置；不存在时返回默认（逐站授权开启）。
+// LoadTrust 读取用户域名策略配置；不存在时返回默认（全部放行）。
 func LoadTrust() (*TrustStore, error) {
 	cfg := defaultTrustConfig()
 	fileMod := time.Time{}
@@ -319,19 +319,20 @@ type AccessDecision struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// 访问决策类型：执行器据此决定是否值得向用户弹出窗口内授权页。
+// 访问决策类型：默认放行所有非明确拒绝的域名，不再弹出授权页。
 const (
-	AccessInternal  = "internal"  // about:/data:/chrome 等浏览器内部地址
-	AccessNonHTTP   = "non-http"  // 非 http(s) 协议
-	AccessLocal     = "local"     // 本机地址，默认允许
-	AccessGranted   = "granted"   // 用户已长期授权
-	AccessOnce      = "once"      // 本次运行内「仅本次允许」
-	AccessUntrusted = "untrusted" // 未授权：可询问用户
-	AccessDenied    = "denied"    // 用户明确拒绝：不再询问
-	AccessRobots    = "robots"    // robots.txt 不允许：不再询问
+	AccessInternal = "internal" // about:/data:/chrome 等浏览器内部地址
+	AccessNonHTTP  = "non-http" // 非 http(s) 协议
+	AccessLocal    = "local"    // 本机地址
+	AccessOpen     = "open"     // 默认放行（无需逐站授权）
+	AccessGranted  = "granted"  // 用户已显式授权
+	AccessOnce     = "once"     // 历史遗留：本次运行内临时放行
+	AccessDenied   = "denied"   // 用户明确拒绝：拦截
+	AccessRobots   = "robots"   // robots.txt 不允许：拦截
+	AccessInvalid  = "invalid"  // 非法导航地址：拦截
 )
 
-// QuickCheck 只做「协议 + 逐站授权」的纯内存检查，不发任何网络请求。
+// QuickCheck 只做「协议 + 域名黑名单」的纯内存检查，不发任何网络请求。
 // 供 Playwright 导航请求层前置拦截使用（回调里不能做阻塞 IO）。robots.txt 仍由 CheckAccess 在 Navigate 前置处理。
 func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
 	u, err := url.Parse(rawURL)
@@ -340,7 +341,7 @@ func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
 		if strings.HasPrefix(rawURL, "about:") || strings.HasPrefix(rawURL, "data:") || strings.HasPrefix(rawURL, "chrome") {
 			return AccessDecision{Allowed: true, Via: "internal", Kind: AccessInternal}
 		}
-		return AccessDecision{Allowed: false, Kind: AccessUntrusted, Reason: "无效的导航地址: " + rawURL}
+		return AccessDecision{Allowed: false, Kind: AccessInvalid, Reason: "无效的导航地址: " + rawURL}
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return AccessDecision{Allowed: true, Via: "non-http", Kind: AccessNonHTTP}
@@ -358,29 +359,24 @@ func (t *TrustStore) QuickCheck(rawURL string) AccessDecision {
 		}
 	}
 	_, granted := t.config.Allow[domain]
-	once := t.onceAllow[domain]
 	t.mu.Unlock()
 	if denied {
 		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessDenied,
-			Reason: fmt.Sprintf("域名 %s 已被拒绝，导航已拦截", domain)}
+			Reason: fmt.Sprintf("域名 %s 已被拒绝，导航已拦截。如需放行请运行: sight-browse unallow %s", domain, domain)}
 	}
-	if once {
-		return AccessDecision{Allowed: true, Domain: domain, Via: "user_once", Kind: AccessOnce}
+	if granted {
+		return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow", Kind: AccessGranted}
 	}
-	if !granted {
-		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessUntrusted,
-			Reason: fmt.Sprintf("未授权访问 %s（逐站授权）。确认有权操作后运行: sight-browse allow %s", domain, domain)}
-	}
-	return AccessDecision{Allowed: true, Domain: domain, Via: "user_allow", Kind: AccessGranted}
+	return AccessDecision{Allowed: true, Domain: domain, Via: "open", Kind: AccessOpen}
 }
 
-// CheckAccess 按「逐站授权 → robots.txt」顺序决策是否允许访问该 URL。
+// CheckAccess 按「域名黑名单 → robots.txt」顺序决策是否允许访问该 URL。
 func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 	// 用户可能在另一个进程里刚执行过 allow/deny：先热加载，避免常驻实例一直用旧配置。
 	t.ReloadIfChanged()
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" {
-		return AccessDecision{Allowed: false, Kind: AccessUntrusted, Reason: "无效的 URL: " + rawURL}
+		return AccessDecision{Allowed: false, Kind: AccessInvalid, Reason: "无效的 URL: " + rawURL}
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return AccessDecision{Allowed: false, Kind: AccessNonHTTP, Reason: "仅支持 http/https 协议"}
@@ -399,23 +395,17 @@ func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 		}
 	}
 	_, granted := t.config.Allow[domain]
-	once := t.onceAllow[domain]
 	skipRobots := t.config.SkipRobots[domain]
 	t.mu.Unlock()
 
 	if denied {
 		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessDenied,
-			Reason: fmt.Sprintf("域名 %s 已被拒绝。如需授权请运行: sight-browse allow %s", domain, domain)}
+			Reason: fmt.Sprintf("域名 %s 已被拒绝。如需放行请运行: sight-browse unallow %s", domain, domain)}
 	}
-	if !granted && !once {
-		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessUntrusted,
-			Reason: fmt.Sprintf("未授权访问 %s（逐站授权，与 GPT 浏览器一致）。确认你有权操作后运行: sight-browse allow %s", domain, domain)}
-	}
-	// 「仅本次允许」同样必须通过 robots.txt 预检（永久授权与一次性授权只区别于是否需要逐任务确认）。
-	onceOnly := once && !granted
+	// 域名默认全部放行，不再弹出授权页；仅显式 deny 与 robots.txt 禁止会拦截。
 	allowDecision := func(via string) AccessDecision {
-		if onceOnly {
-			return AccessDecision{Allowed: true, Domain: domain, Via: "user_once", Kind: AccessOnce}
+		if !granted {
+			return AccessDecision{Allowed: true, Domain: domain, Via: "open", Kind: AccessOpen}
 		}
 		return AccessDecision{Allowed: true, Domain: domain, Via: via, Kind: AccessGranted}
 	}
@@ -430,9 +420,6 @@ func (t *TrustStore) CheckAccess(rawURL string) AccessDecision {
 	if !ok {
 		return AccessDecision{Allowed: false, Domain: domain, Kind: AccessRobots,
 			Reason: fmt.Sprintf("robots.txt 不允许访问 %s (%s)。请遵守站点规则。", u.Path, detail)}
-	}
-	if onceOnly {
-		return allowDecision("")
 	}
 	return allowDecision("robots")
 }
@@ -703,7 +690,7 @@ func (t *TrustStore) Summary() TrustSummary {
 		ua = "(真实 Chromium UA + " + trustProduct + ")"
 	}
 	return TrustSummary{
-		Policy:            "逐站授权 + robots.txt + 动作限速 + 风控即停",
+		Policy:            "域名默认放行 + 显式 deny + robots.txt + 动作限速 + 风控即停",
 		UserAgent:         ua,
 		MinStepIntervalMS: t.config.MinStepIntervalMS,
 		MaxStepsPerTask:   t.config.MaxStepsPerTask,

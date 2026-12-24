@@ -201,7 +201,7 @@ func cmdInstall() {
 		fmt.Println("  未发现 MCP 客户端配置，运行时会在首次打开对应客户端时创建")
 	}
 
-	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.4.13-skill.zip 后自行交给 Agent。
+	// Skill 不自动写入 Agent 目录：用户拿到独立的 sight-browse-1.4.14-skill.zip 后自行交给 Agent。
 	// 如需从已安装软件取回对应版本的 Skill，运行 sight-browse skill <目录>。
 
 	// 首次启动下载浏览器运行时；已就绪则秒过（Edge 内核无需下载 Chromium）
@@ -241,7 +241,7 @@ func cmdInstall() {
 	fmt.Println("  2. 双击桌面「Sight Browse」打开浏览器窗口，可像普通浏览器一样手动使用")
 	fmt.Println("  3. 重启 Agent / MCP 客户端，即可直接调用本浏览器")
 	fmt.Println("  sight-browse skill   # 从软件导出对应版本的 Skill")
-	fmt.Println("  sight-browse trust   # 查看逐站授权与合规策略")
+	fmt.Println("  sight-browse trust   # 查看域名黑名单与合规策略")
 }
 
 // cmdSkillExport 把内嵌 Skill 导出到目标目录，便于用户交给任意 Agent。

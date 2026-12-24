@@ -203,7 +203,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		Name:        "browse_trust_status",
-		Description: "只读查询信任与合规策略（逐站授权列表、限速、robots 规则说明）。遇到未授权域名时请把提示转达给用户，由用户本人运行 sight-browse allow <域名>，Agent 不可自行授权。",
+		Description: "只读查询信任与合规策略（默认放行全部域名，黑名单、限速、robots 规则说明）。如需封禁域名由用户本人运行 sight-browse deny <域名>。",
 		InputSchema: map[string]interface{}{
 			"type":       "object",
 			"properties": map[string]interface{}{},
@@ -312,7 +312,7 @@ var mcpResources = []map[string]interface{}{
 	{
 		"uri":         "sight-browse://skill/SKILL.md",
 		"name":        "Sight Browse Skill",
-		"description": "sight-browse 完整使用说明：工具、动作、逐站授权与任务队列语义",
+		"description": "sight-browse 完整使用说明：工具、动作、域名策略与任务队列语义",
 		"mimeType":    "text/markdown",
 	},
 }
@@ -990,7 +990,7 @@ func classifyErrorCode(msg string) string {
 		return codeToolError
 	case strings.Contains(msg, "任务已取消") || strings.Contains(msg, "context canceled"):
 		return codeTaskCancelled
-	case strings.Contains(msg, "未授权") || strings.Contains(msg, "已被拒绝") || strings.Contains(msg, "逐站授权"):
+	case strings.Contains(msg, "已被拒绝") || strings.Contains(msg, "域名"):
 		return codeDomainNotAllowed
 	case strings.Contains(msg, "robots.txt"):
 		return codeRobotsDisallowed
@@ -1042,7 +1042,7 @@ func taskErrorCode(res TaskResult) string {
 	return codeToolError
 }
 
-// appendFailure 把失败原因（含逐站授权 / 风控提示）附在工具输出末尾。
+// appendFailure 把失败原因（含域名黑名单 / 风控提示）附在工具输出末尾。
 func appendFailure(out string, res TaskResult) string {
 	if res.Success {
 		return out

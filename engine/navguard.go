@@ -7,7 +7,7 @@ import (
 )
 
 // agentNavigationActive 仅在 Agent 任务执行期间为 true：
-// 期间 Agent 标签页上的文档导航都必须通过逐站授权校验（robots 由 CheckAccess 在 Navigate 前处理），
+// 期间 Agent 标签页上的文档导航必须通过域名策略校验（默认放行，仅拦截显式 deny），
 // 阻断 Agent 触发的链接点击、重定向与弹窗绕行。
 // 守卫只作用于 Agent 的活动标签页：用户在任务执行期间手动打开或切换的其他标签页
 // 不受拦截，任务结束后守卫自然失效，普通浏览体验不受影响。
@@ -15,7 +15,7 @@ var agentNavigationActive atomic.Bool
 
 // navGuardHooks 把导航守卫与驱动状态解耦：
 // IsGuardedPage 判断某页面是否受守卫约束（任务开始前已存在的用户标签页不拦）；
-// OnBlocked 记录被中止的地址，供执行器在步骤结束后弹出窗口内授权页。
+// OnBlocked 记录被中止的地址，供执行器在步骤结束后报告原因。
 type navGuardHooks struct {
 	IsGuardedPage func(playwright.Page) bool
 	OnBlocked     func(string)
@@ -35,13 +35,13 @@ func installNavigationGuard(ctx playwright.BrowserContext, hooks navGuardHooks) 
 			_ = route.Continue()
 			return
 		}
-		// 仅对导航类文档请求做逐站授权前置校验；子资源交由站点自行加载。
+		// 仅对导航类文档请求做域名黑名单前置校验；子资源交由站点自行加载。
 		if !req.IsNavigationRequest() || req.ResourceType() != "document" {
 			_ = route.Continue()
 			return
 		}
 		// 只约束主框架导航：iframe 等子框架文档（嵌入广告/视频/支付/地图）由页面自身加载，
-		// 不拦截也不记录，避免误伤已授权页面并误弹域名授权。
+		// 不拦截也不记录，避免误伤页面内嵌文档。
 		f := req.Frame()
 		if f == nil {
 			_ = route.Continue()
@@ -62,7 +62,7 @@ func installNavigationGuard(ctx playwright.BrowserContext, hooks navGuardHooks) 
 			_ = route.Continue()
 			return
 		}
-		// 未授权目标直接中止：重定向链在发出前就被掐断，不会真正加载。
+		// 被拒绝目标直接中止：重定向链在发出前就被掐断，不会真正加载。
 		if hooks.OnBlocked != nil {
 			hooks.OnBlocked(req.URL())
 		}

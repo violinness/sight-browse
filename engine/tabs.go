@@ -101,63 +101,6 @@ func (d *PwGoDriver) Tabs() ([]TabInfo, error) {
 	return out, nil
 }
 
-// PromptTabDriver 为域名授权提示页提供辅助标签页：打开/关闭不改变 Agent 的活动页、
-// 不切换会话绑定、不改变导航守卫作用域（提示页只是给用户看的临时页）。
-type PromptTabDriver interface {
-	OpenPromptTab(url string) error
-	ClosePromptTab(pageName string) error
-}
-
-// OpenPromptTab 在新标签打开本地提示页并切到前台供用户查看；不触碰 d.page / sessionTabs。
-func (d *PwGoDriver) OpenPromptTab(url string) error {
-	if err := d.EnsureStarted(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.context == nil {
-		return fmt.Errorf("浏览器尚未启动")
-	}
-	p, err := d.context.NewPage()
-	if err != nil {
-		return err
-	}
-	if _, err := p.Goto(url, playwright.PageGotoOptions{
-		WaitUntil: playwright.WaitUntilStateDomcontentloaded,
-		Timeout:   playwright.Float(10000),
-	}); err != nil {
-		_ = p.Close()
-		return err
-	}
-	_ = p.BringToFront()
-	return nil
-}
-
-// ClosePromptTab 关闭提示页（按路径匹配）并把可见视图还给 Agent 当前页，不改变驱动状态。
-func (d *PwGoDriver) ClosePromptTab(pageName string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.context == nil {
-		return nil
-	}
-	pages := d.context.Pages()
-	for _, p := range pages {
-		if p == nil {
-			continue
-		}
-		if strings.Contains(p.URL(), "/"+pageName) {
-			if len(pages) <= 1 {
-				continue // 至少保留一个标签页
-			}
-			_ = p.Close()
-		}
-	}
-	if d.page != nil && !d.page.IsClosed() {
-		_ = d.page.BringToFront()
-	}
-	return nil
-}
-
 func (d *PwGoDriver) NewTab(url string) (*Page, error) {
 	if err := d.EnsureStarted(); err != nil {
 		return nil, err

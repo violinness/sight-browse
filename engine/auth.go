@@ -1,9 +1,7 @@
 package main
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
@@ -42,21 +40,8 @@ func localToken() string {
 	return tok
 }
 
-// consentScopeToken 从主令牌派生一个仅能访问 /api/consent 的作用域令牌。
-// 授权页 URL 里携带的是它，而不是全权令牌：即使 token 片段被页面脚本或日志读走，
-// 也只能读写 /api/consent，无法执行 task / goal / evaluate 等高危操作。
-// 用 HMAC 派生，无法从 scoped token 反推主令牌。
-func consentScopeToken(full string) string {
-	mac := hmac.New(sha256.New, []byte("sight-browse/consent-scope/v1"))
-	_, _ = mac.Write([]byte(full))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// withAuth 对 /api/* 强制校验令牌；静态授权页本身不校验（但页内请求需带令牌）。
-// 大多数端点要求全权令牌；/api/consent 额外接受授权页的 scoped token。
-// 使用常量时间比较，避免时序侧信道。
+// withAuth 对 /api/* 强制校验本地令牌；使用常量时间比较，避免时序侧信道。
 func withAuth(next http.Handler, token string) http.Handler {
-	scopedConsent := consentScopeToken(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
 			next.ServeHTTP(w, r)
@@ -70,13 +55,7 @@ func withAuth(next http.Handler, token string) http.Handler {
 			supplied = strings.TrimSpace(r.Header.Get("X-Sight-Browse-Token"))
 		}
 		fullOK := token != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(token)) == 1
-		// scoped token 仅限授权页端点，绝不让它通过其他 /api 路由。
-		// token 为空时必须整体拒绝，避免空串派生出可预测的 scoped 值。
-		scopedOK := false
-		if token != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(scopedConsent)) == 1 {
-			scopedOK = r.URL.Path == "/api/consent"
-		}
-		if !fullOK && !scopedOK {
+		if !fullOK {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = fmt.Fprint(w, `{"error":"未授权：缺少或错误的本地令牌。请从 ~/.sight-browse/token 读取并设置 Authorization: Bearer <token>"}`)

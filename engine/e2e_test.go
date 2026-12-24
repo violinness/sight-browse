@@ -270,13 +270,16 @@ func TestNavigationGuardScopesToAgentTab(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// .invalid 是 RFC 2606 保留域名，保证不会被解析：能区分「被守卫拦截」与「网络失败」。
+	// 显式 deny 的域名：能区分「被守卫拦截」与「网络失败」。
 	const target = "https://navguard-scope-test.invalid/"
+	if _, err := globalTrust.SetGrant("navguard-scope-test.invalid", "deny"); err != nil {
+		t.Fatal(err)
+	}
 
-	// Agent 标签页：未授权导航被中止，并记录被拦截的地址（供授权页使用）。
+	// Agent 标签页：被拒绝的导航被中止，并记录被拦截的地址。
 	_, _ = d.page.Goto(target)
 	if got := d.TakeBlockedNavigation(); !strings.Contains(got, "navguard-scope-test.invalid") {
-		t.Fatalf("Agent 标签页的未授权导航应被拦截并记录, got %q", got)
+		t.Fatalf("Agent 标签页的被拒绝导航应被拦截并记录, got %q", got)
 	}
 
 	// 用户原有标签页：不受守卫约束（导航会真正发出，只是域名无法解析）。

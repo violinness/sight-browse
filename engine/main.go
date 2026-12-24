@@ -8,11 +8,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -35,7 +33,7 @@ func usage() {
   sight-browse logs [行数]       查看统一日志（~/.sight-browse/logs/engine.log）
   sight-browse setup             自动配置 Claude/Cursor 等 MCP 客户端（一条命令搞定）
   sight-browse login <url> [p]   有头登录站点并保存登录态到 profile（p 默认为 default）
-  sight-browse allow <域名>...    逐站授权（与 GPT 一致；未授权域名默认拒绝访问）
+  sight-browse allow <域名>...    显式记录授权（域名默认全部放行，可留空）
   sight-browse deny <域名>...     明确拒绝某域名
   sight-browse unallow <域名>...  撤销授权或拒绝
   sight-browse trust             查看信任与合规策略、已授权域名
@@ -58,7 +56,7 @@ func usage() {
   BF_PROFILE        使用哪个登录态 profile（与 login 时一致）
   BF_SESSION        默认会话ID
 
-信任与合规（与 GPT 浏览器 Agent 对齐）：诚实 UA 标识、逐站授权、robots.txt 预检、
+信任与合规：诚实 UA 标识、域名默认放行（仅显式 deny 拦截）、robots.txt 预检、
 动作限速、风控挑战即停；不提供反检测或验证码绕过。配置见 ~/.sight-browse/trust.json
 
 Agent 接入：在 MCP 客户端配置本可执行文件，command 指向 sight-browse，args 为 ["mcp"]`)
@@ -210,11 +208,8 @@ func startServe(openDesktop bool) {
 	mux.HandleFunc("/api/tool", handleTool)
 	mux.HandleFunc("/api/close", handleClose)
 	mux.HandleFunc("/api/trust", handleTrust)
-	mux.HandleFunc("/api/consent", handleConsent)
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
-	mux.HandleFunc("/", handleStatic)
 
-	setupConsentHooks(port, consentScopeToken(token))
 
 	printUsageNotice()
 	if openDesktop {
@@ -562,75 +557,7 @@ func handleEvaluate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"ok": true, "value": val})
 }
 
-func handleConsent(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		req, ok := PendingConsent()
-		writeJSON(w, map[string]interface{}{"pending": ok, "request": req})
-	case http.MethodPost:
-		var body struct {
-			ID       string `json:"id"`
-			Decision string `json:"decision"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		req, err := ResolveConsent(body.ID, body.Decision)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, map[string]interface{}{"ok": true, "request": req})
-	default:
-		http.Error(w, "GET/POST only", http.StatusMethodNotAllowed)
-	}
-}
-
-// setupPromptTab 为域名授权页提供统一的提示标签管理：
-// onRequest 在可见窗口中打开提示页并报告是否成功，onDone 在决策后关闭提示页并恢复视图。
-// 提示页通过 PromptTabDriver 打开/关闭，不改变 Agent 活动页与会话标签绑定。
-func setupPromptTab(pageName, port, token string) (onRequest func() bool, onDone func()) {
-	var mu sync.Mutex
-	open := false
-
-	onRequest = func() bool {
-		pd, ok := engine.driver.(PromptTabDriver)
-		if !ok {
-			return false
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		// scoped token 作为 URL 片段（#）传入：不会发到服务端日志，仅本页 JS 可读。
-		// 它是从主令牌派生的页面专用令牌，泄露也只能读写对应端点，不能执行任务。
-		target := fmt.Sprintf("http://127.0.0.1:%s/%s#token=%s", port, pageName, token)
-		if err := pd.OpenPromptTab(target); err != nil {
-			open = false
-			return false
-		}
-		open = true
-		return true
-	}
-	onDone = func() {
-		pd, ok := engine.driver.(PromptTabDriver)
-		if !ok {
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if !open {
-			return
-		}
-		open = false
-		_ = pd.ClosePromptTab(pageName)
-	}
-	return onRequest, onDone
-}
-
-// setupConsentHooks 在可见窗口中弹出域名授权页，用户决策后自动收起并回到原标签。
-func setupConsentHooks(port, token string) {
-	onRequest, onDone := setupPromptTab("consent.html", port, token)
-	SetConsentHooks(func(ConsentRequest) bool { return onRequest() }, onDone)
-}
-
-// cmdGrant 由用户本人执行逐站授权/拒绝，避免 Agent 自行给自己放权。
+// cmdGrant 由用户本人显式记录授权或拒绝域名（域名默认全部放行）。
 func cmdGrant(action string) {
 	if len(os.Args) < 3 {
 		fmt.Printf("用法: sight-browse %s <域名>...\n例:   sight-browse %s dev.example.com\n", os.Args[1], os.Args[1])
@@ -663,29 +590,4 @@ func cmdGrant(action string) {
 func cmdTrust() {
 	b, _ := json.MarshalIndent(globalTrust.Summary(), "", "  ")
 	fmt.Println(string(b))
-}
-
-// handleStatic 只服务内置域名授权页所需的白名单静态资源，
-// 不再提供起始页/演示页/面板，也避免从当前目录向上读取任意文件。
-func handleStatic(w http.ResponseWriter, r *http.Request) {
-	clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-	if clean != "consent.html" && clean != "style.css" && clean != "logo.png" {
-		http.NotFound(w, r)
-		return
-	}
-	exeDir, _ := os.Executable()
-	dir := filepath.Dir(exeDir)
-	candidates := []string{
-		filepath.Join(dir, "web", clean),
-		filepath.Join(dir, "..", "Resources", "web", clean),
-		filepath.Join(dir, "..", "web", clean),
-		filepath.Join("web", clean),
-	}
-	for _, p := range candidates {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			http.ServeFile(w, r, p)
-			return
-		}
-	}
-	http.NotFound(w, r)
 }

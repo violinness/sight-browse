@@ -43,14 +43,8 @@ func TestNormalizeDomain(t *testing.T) {
 	}
 }
 
-func TestCheckAccessRequiresGrant(t *testing.T) {
+func TestCheckAccessOpenByDefaultRespectsRobotsAndDeny(t *testing.T) {
 	s := newTestTrust("User-agent: *\nDisallow: /\n", 200)
-	if d := s.CheckAccess("https://example.org/page"); d.Allowed {
-		t.Fatal("未授权域名不应放行")
-	}
-	if _, err := s.SetGrant("example.org", "allow"); err != nil {
-		t.Fatal(err)
-	}
 	d := s.CheckAccess("https://example.org/page")
 	if d.Allowed {
 		t.Fatal("robots.txt Disallow: / 应阻止访问")
@@ -60,14 +54,20 @@ func TestCheckAccessRequiresGrant(t *testing.T) {
 	}
 
 	s2 := newTestTrust("", 404)
-	_, _ = s2.SetGrant("example.org", "allow")
 	if d := s2.CheckAccess("https://example.org/page"); !d.Allowed {
-		t.Fatalf("robots.txt 404 且已授权应放行: %+v", d)
+		t.Fatalf("域名默认应全部放行: %+v", d)
 	}
-
-	_, _ = s2.SetGrant("example.org", "deny")
+	if _, err := s2.SetGrant("example.org", "deny"); err != nil {
+		t.Fatal(err)
+	}
 	if d := s2.CheckAccess("https://example.org/page"); d.Allowed {
 		t.Fatal("deny 应阻止访问")
+	}
+	if _, err := s2.SetGrant("example.org", "remove"); err != nil {
+		t.Fatal(err)
+	}
+	if d := s2.CheckAccess("https://example.org/page"); !d.Allowed {
+		t.Fatalf("撤销 deny 后应恢复放行: %+v", d)
 	}
 	if d := s2.CheckAccess("http://127.0.0.1:8080/test"); !d.Allowed {
 		t.Fatal("本地地址应默认允许")

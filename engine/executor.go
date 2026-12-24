@@ -184,23 +184,6 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 	trust := globalTrust
 	var trustReport *TrustReport
 	checkedDomain := ""
-	// 「仅本次允许」仅对当前任务有效：任务结束时撤销本任务内授权过的一次性域名。
-	var onceDomains []string
-	defer func() {
-		for _, d := range onceDomains {
-			trust.RemoveOnce(d)
-		}
-	}()
-	askConsent := func(domain, reason string) bool {
-		outcome := AskDomainConsent(ctx, domain, reason)
-		if outcome == "" {
-			return false
-		}
-		if outcome == consentApprovedOnce {
-			onceDomains = append(onceDomains, domain)
-		}
-		return true
-	}
 	stopTrust := func(status, domain, msg string, sr *StepResult, elapsed int64) {
 		trustReport = &TrustReport{Status: status, Domain: domain, Message: msg}
 		sr.OK = false
@@ -223,12 +206,6 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		}
 		if step.Action == "navigate" {
 			dec := trust.CheckAccess(step.URL)
-			// 未授权域名（非明确拒绝、非 robots 禁止）：在可见窗口内询问用户。
-			if !dec.Allowed && dec.Kind == AccessUntrusted {
-				if askConsent(dec.Domain, dec.Reason) {
-					dec = trust.CheckAccess(step.URL)
-				}
-			}
 			if !dec.Allowed {
 				status := "blocked_by_policy"
 				if strings.Contains(dec.Reason, "robots.txt") {
@@ -244,8 +221,6 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 		if opts.AutoRetry {
 			maxAttempts = 2
 		}
-		consentTries := 0
-
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
 			if ctx.Err() != nil {
 				err = context.Canceled
@@ -256,17 +231,11 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 			if setter, ok := driver.(interface{ SetDialogPolicy(bool) }); ok {
 				setter.SetDialogPolicy(false)
 			}
-			err = e.runStep(ctx, driver, step, &page, inputs, &sr, opts.SmartLocate, askConsent)
-			// 导航守卫可能中止了本步骤触发的跳转（链接点击/重定向/弹窗）：询问用户后重试一次。
+			err = e.runStep(ctx, driver, step, &page, inputs, &sr, opts.SmartLocate)
+			// 导航守卫可能中止了本步骤触发的跳转（明确拒绝或 robots 禁止）：报错并停止。
 			blocked := takeBlockedNavigation(driver)
 			if err == nil && blocked != "" {
 				dec := trust.CheckAccess(blocked)
-				if dec.Kind == AccessUntrusted && consentTries < 2 && askConsent(dec.Domain, dec.Reason) {
-					consentTries++
-					maxAttempts++
-					sr.Retries++
-					continue
-				}
 				err = fmt.Errorf("%s", dec.Reason)
 			}
 			if err == nil {
@@ -316,11 +285,6 @@ func (e *Engine) ExecuteContext(ctx context.Context, task Task) TaskResult {
 				domain := normalizeDomain(u.Host)
 				if domain != checkedDomain {
 					dec := trust.CheckAccess(page.URL)
-					if !dec.Allowed && dec.Kind == AccessUntrusted {
-						if askConsent(dec.Domain, dec.Reason) {
-							dec = trust.CheckAccess(page.URL)
-						}
-					}
 					if !dec.Allowed {
 						status := "blocked_by_policy"
 						if strings.Contains(dec.Reason, "robots.txt") {
@@ -479,8 +443,8 @@ func takeBlockedNavigation(driver PageDriver) string {
 	return ""
 }
 
-// runStep 执行单个步骤。ctx 供域名授权等待响应取消；askConsent 用于按需询问域名授权。
-func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult, smart bool, askConsent func(domain, reason string) bool) error {
+// runStep 执行单个步骤。
+func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **Page, inputs map[string]string, sr *StepResult, smart bool) error {
 	switch s.Action {
 	case "navigate":
 		p, err := driver.Navigate(s.URL)
@@ -621,11 +585,6 @@ func (e *Engine) runStep(ctx context.Context, driver PageDriver, s Step, page **
 				return fmt.Errorf("tab_open 需要 url（不支持创建空白标签页）")
 			}
 			dec := globalTrust.CheckAccess(s.URL)
-			if !dec.Allowed && dec.Kind == AccessUntrusted {
-				if askConsent != nil && askConsent(dec.Domain, dec.Reason) {
-					dec = globalTrust.CheckAccess(s.URL)
-				}
-			}
 			if !dec.Allowed {
 				return fmt.Errorf("%s", dec.Reason)
 			}

@@ -16,7 +16,6 @@ func newSecureTestServer(t *testing.T, token string) *httptest.Server {
 	mux.HandleFunc("/api/health", handleHealth)
 	mux.HandleFunc("/api/goal", handleGoal)
 	mux.HandleFunc("/api/evaluate", handleEvaluate)
-	mux.HandleFunc("/api/consent", handleConsent)
 	return httptest.NewServer(withAuth(mux, token))
 }
 
@@ -70,26 +69,13 @@ func TestE2ERestAuthAndRedaction(t *testing.T) {
 	}
 }
 
-// TestConsentScopedTokenIsolation 验证授权页的 scoped token 只能读写 /api/consent，
-// 不能访问其它 API（token 泄露也不能扩大权限或接管浏览器）。
-func TestConsentScopedTokenIsolation(t *testing.T) {
-	const tok = "consent-scope-token"
+// TestConsentEndpointRemoved 确认授权页接口已整体移除。
+func TestConsentEndpointRemoved(t *testing.T) {
+	const tok = "e2e-local-token"
 	srv := newSecureTestServer(t, tok)
 	defer srv.Close()
-	scoped := consentScopeToken(tok)
-
-	code, _ := doReq(t, http.MethodGet, srv.URL+"/api/consent", scoped, "")
-	if code != http.StatusOK {
-		t.Fatalf("授权页 scoped token 应能读 /api/consent, got %d", code)
-	}
-	for _, path := range []string{"/api/health", "/api/goal"} {
-		code, _ = doReq(t, http.MethodGet, srv.URL+path, scoped, "")
-		if code != http.StatusUnauthorized {
-			t.Fatalf("授权页 scoped token 不应访问 %s, got %d", path, code)
-		}
-	}
-	// scoped token 独立派生，且不能反推主令牌。
-	if scoped == tok {
-		t.Fatal("授权页 scoped token 必须独立派生")
+	code, _ := doReq(t, http.MethodGet, srv.URL+"/api/consent", tok, "")
+	if code != http.StatusNotFound {
+		t.Fatalf("/api/consent 应返回 404, got %d", code)
 	}
 }

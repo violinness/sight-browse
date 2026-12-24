@@ -545,7 +545,7 @@ func launchEdgePersistent(pw *playwright.Playwright, hooks navGuardHooks) (playw
 		return nil, nil, err
 	}
 	// Edge 的默认新标签页按地区自动跳转（国内为 ntp.msn.cn / Bing；海外为对应地区 MSN），
-	// 因此把导航守卫放在默认页加载之后挂载；后续 Agent 导航仍受逐站授权保护。
+	// 因此把导航守卫放在默认页加载之后挂载；后续 Agent 导航仍受域名黑名单约束。
 	installNavigationGuard(ctx, hooks)
 	return ctx, page, nil
 }

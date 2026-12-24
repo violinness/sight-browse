@@ -93,8 +93,8 @@ func TestParseRobotsGroupBoundaries(t *testing.T) {
 	}
 }
 
-// 用户在另一个进程执行 allow 之后，常驻实例应无需重启即可放行。
-func TestTrustReloadAfterExternalGrant(t *testing.T) {
+// 用户在另一个进程执行 deny 之后，常驻实例应无需重启即可拦截。
+func TestTrustReloadAfterExternalDeny(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "trust.json")
 	if err := os.WriteFile(p, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
@@ -104,19 +104,19 @@ func TestTrustReloadAfterExternalGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := s.CheckAccess("https://example.org/x"); d.Allowed {
-		t.Fatal("未授权域名不应放行")
+	if d := s.CheckAccess("https://example.org/x"); !d.Allowed {
+		t.Fatalf("域名默认应放行: %+v", d)
 	}
-	// 模拟另一个进程里的 sight-browse allow example.org（skip_robots 避免测试联网）
-	if err := os.WriteFile(p, []byte(`{"allow":{"example.org":{"scope":"always"}},"skip_robots":{"example.org":true}}`), 0600); err != nil {
+	// 模拟另一个进程里的 sight-browse deny example.org（skip_robots 避免测试联网）
+	if err := os.WriteFile(p, []byte(`{"deny":["example.org"],"skip_robots":{"example.org":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(2 * time.Second)
 	if err := os.Chtimes(p, future, future); err != nil {
 		t.Fatal(err)
 	}
-	if d := s.CheckAccess("https://example.org/x"); !d.Allowed {
-		t.Fatalf("热加载后应放行: %+v", d)
+	if d := s.CheckAccess("https://example.org/x"); d.Allowed {
+		t.Fatalf("热加载后应拦截: %+v", d)
 	}
 }
 

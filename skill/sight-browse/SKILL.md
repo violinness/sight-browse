@@ -194,13 +194,11 @@ trusting it, and fix tab state first if they are blank.
 
 ## Trust and compliance
 
-The engine enforces per-domain authorization, robots.txt pre-checks, rate limiting, and
-stops on anti-bot challenges:
+Domains are open by default (no consent/approval popups); the engine still enforces
+robots.txt pre-checks, rate limiting, and stops on anti-bot challenges:
 
-- Accessing an unauthorized domain is refused with a hint `sight-browse allow <domain>`.
-  While a task is running the user may also grant it from the consent page that opens
-  in the visible window (allow once / always / deny).
-  **Tell the user and let them grant it; do not grant it yourself.**
+- Only domains explicitly denied by the user (`sight-browse deny <domain>`) or disallowed
+  by `robots.txt` are blocked. There is no in-window authorization page to click.
 - The User-Agent is a truthful Chromium/Edge UA plus `SightBrowse/...`; no stealth or
   fingerprint spoofing.
 - On CAPTCHA / 403 / 429 / challenge pages, stop and hand the visible window to the

@@ -65,22 +65,17 @@ func TestWithAuthRequiresToken(t *testing.T) {
 		t.Fatalf("正确令牌应通过, got %d", w.Code)
 	}
 
-	// 静态授权页不需要令牌
-	r = httptest.NewRequest(http.MethodGet, "/consent.html", nil)
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusNoContent {
-		t.Fatalf("静态页不应要求令牌, got %d", w.Code)
-	}
 }
 
-func TestQuickCheckBlocksUnauthorizedNavigation(t *testing.T) {
-	tr := &TrustStore{config: defaultTrustConfig()}
-	if tr.QuickCheck("https://not-allowed.example.com/x").Allowed {
-		t.Fatal("未授权域名应被导航守卫拦截")
+func TestQuickCheckAllowsOpenDomainsButBlocksDenied(t *testing.T) {
+	cfg := defaultTrustConfig()
+	cfg.Deny = []string{"blocked.example.com"}
+	tr := &TrustStore{config: cfg}
+	if !tr.QuickCheck("https://not-allowed.example.com/x").Allowed {
+		t.Fatal("未显式拒绝的域名应默认放行")
 	}
-	if !tr.QuickCheck("http://localhost:18764/consent.html").Allowed {
-		t.Fatal("本地授权页应放行")
+	if tr.QuickCheck("https://blocked.example.com/x").Allowed {
+		t.Fatal("显式拒绝的域名应被导航守卫拦截")
 	}
 	if !tr.QuickCheck("about:blank").Allowed {
 		t.Fatal("内部导航应放行")
